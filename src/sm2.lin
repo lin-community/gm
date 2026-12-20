@@ -156,11 +156,11 @@ fun U256AddRaw(a: U256, b: U256) -> U256Carry {
 	let r3 = Add64C(a.w3, b.w3, r2.carry)
 	U256Carry{
 		val: U256{
-		w0: r0.sum
-		w1: r1.sum
-		w2: r2.sum
-		w3: r3.sum
-	}
+			w0: r0.sum
+			w1: r1.sum
+			w2: r2.sum
+			w3: r3.sum
+		}
 		carry: r3.carry
 	}
 }
@@ -172,11 +172,11 @@ fun U256SubRaw(a: U256, b: U256) -> U256Carry {
 	let r3 = Sub64B(a.w3, b.w3, r2.borrow)
 	U256Carry{
 		val: U256{
-		w0: r0.diff
-		w1: r1.diff
-		w2: r2.diff
-		w3: r3.diff
-	}
+			w0: r0.diff
+			w1: r1.diff
+			w2: r2.diff
+			w3: r3.diff
+		}
 		carry: r3.borrow
 	}
 }
