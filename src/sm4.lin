@@ -622,10 +622,6 @@ fun GhashTable(t: GfTable, aad: List[U8], ct: List[U8]) -> Gf128 {
 	Gf128MulTable(Gf128{ hi: y.hi ^ aadBits; lo: y.lo ^ ctBits }, t)
 }
 
-fun Ghash(h: Gf128, aad: List[U8], ct: List[U8]) -> Gf128 {
-	GhashTable(GfTableFromH(h), aad, ct)
-}
-
 fun GcmInc32InPlace(ctr: List[U8]) {
 	let c = ReadBeU32(ctr, 12) + 1 as U32
 	ctr.Set(12, (c >> 24 & 0xFF as U32) as U8)
@@ -640,20 +636,18 @@ fun GcmInc32(ctr: List[U8]) -> List[U8] {
 	out
 }
 
-fun GcmComputeJ0(h: Gf128, nonce: List[U8]) -> List[U8] {
-	if nonce.Len() == 12 {
-		let j0: List[U8] = []
-		for b in nonce {
-			j0.Push(b)
-		}
-		j0.Push(0 as U8)
-		j0.Push(0 as U8)
-		j0.Push(0 as U8)
-		j0.Push(1 as U8)
-		return j0
+// NIST SP 800-38D §7.1 fast path: callers enforce a 12-byte nonce via Sm4GcmValidateNonce, so
+// J0 = nonce || 0^31 || 1 and the GHASH-based non-96-bit derivation is unreachable.
+fun GcmComputeJ0(nonce: List[U8]) -> List[U8] {
+	let j0: List[U8] = []
+	for b in nonce {
+		j0.Push(b)
 	}
-	let emptyAad: List[U8] = []
-	Gf128ToBytes(Ghash(h, emptyAad, nonce))
+	j0.Push(0 as U8)
+	j0.Push(0 as U8)
+	j0.Push(0 as U8)
+	j0.Push(1 as U8)
+	j0
 }
 
 fun GcmGctr(cipher: Sm4Cipher, icb: List[U8], data: List[U8]) -> List[U8] ! String {
@@ -704,7 +698,7 @@ pub fun Sm4GcmSealWithTagLen(key: List[U8], nonce: List[U8], plaintext: List[U8]
 	let hBytes = cipher.EncryptBlockAt(zeroBlock, 0)
 	let h = Gf128FromBytes(hBytes, 0)
 	let table = GfTableFromH(h)
-	let j0 = GcmComputeJ0(h, nonce)
+	let j0 = GcmComputeJ0(nonce)
 	let ct = try GcmGctr(cipher, GcmInc32(j0), plaintext)
 	let s = Gf128ToBytes(GhashTable(table, aad, ct))
 	let ej0 = cipher.EncryptBlockAt(j0, 0)
@@ -741,7 +735,7 @@ pub fun Sm4GcmOpenWithTagLen(key: List[U8], nonce: List[U8], ciphertextWithTag: 
 	let hBytes = cipher.EncryptBlockAt(zeroBlock, 0)
 	let h = Gf128FromBytes(hBytes, 0)
 	let table = GfTableFromH(h)
-	let j0 = GcmComputeJ0(h, nonce)
+	let j0 = GcmComputeJ0(nonce)
 
 	let ctLen = ciphertextWithTag.Len() - tagLen
 	let ct = SliceBytes(ciphertextWithTag, 0, ctLen)

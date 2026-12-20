@@ -398,6 +398,21 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 	if let .Ok(_) = Sm4GcmOpen(gcmKey, longNonce, sealed, gcmAad) {
 		t.Fail("expected SM4-GCM open error on 16-byte nonce")
 	}
+	if let .Ok(_) = Sm4GcmOpen(gcmKey, emptyBytes, sealed, gcmAad) {
+		t.Fail("expected SM4-GCM open error on empty nonce")
+	}
+	if let .Ok(_) = Sm4GcmOpen(gcmKey, shortNonce, sealed, gcmAad) {
+		t.Fail("expected SM4-GCM open error on 11-byte nonce")
+	}
+	// The tagLen overloads must enforce the same strict 12-byte nonce requirement.
+	for tagLenCheck in [emptyBytes, shortNonce, longNonce] {
+		if let .Ok(_) = Sm4GcmSealWithTagLen(gcmKey, tagLenCheck, gcmPt, gcmAad, 12) {
+			t.Fail("expected SM4-GCM SealWithTagLen error on non-12-byte nonce")
+		}
+		if let .Ok(_) = Sm4GcmOpenWithTagLen(gcmKey, tagLenCheck, sealed, gcmAad, 16) {
+			t.Fail("expected SM4-GCM OpenWithTagLen error on non-12-byte nonce")
+		}
+	}
 
 	// Additive tagLen overloads: 12..16-byte truncated tags round-trip and truncate the full tag
 	var tagLen: I64 = 12
@@ -449,6 +464,15 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 	}
 	if let .Ok(_) = Sm4GcmOpen(gcmKey, gcmNonce, RepeatByte(0 as U8, 15), gcmAad) {
 		t.Fail("expected SM4-GCM open error on short ciphertext")
+	}
+	if let .Ok(_) = Sm4GcmOpenWithTagLen(gcmKey, gcmNonce, RepeatByte(0 as U8, 11), gcmAad, 12) {
+		t.Fail("expected SM4-GCM OpenWithTagLen error on ciphertext shorter than 12-byte tag")
+	}
+	if let .Ok(_) = Sm4GcmSealWithTagLen(gcmKey, gcmNonce, gcmPt, gcmAad, 0) {
+		t.Fail("expected SM4-GCM seal error on tagLen=0")
+	}
+	if let .Ok(_) = Sm4GcmSealWithTagLen(gcmKey, gcmNonce, gcmPt, gcmAad, -1) {
+		t.Fail("expected SM4-GCM seal error on negative tagLen")
 	}
 }
 
