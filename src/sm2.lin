@@ -642,7 +642,7 @@ fun ScalarMultJac(k: U256, base: JacPoint) -> JacPoint {
 			d += 1
 		}
 		let bitLo = nibIdx * 4
-		let nib = if k.GetBit(bitLo) { 1 as I64 } else { 0 as I64 } + if k.GetBit(bitLo + 1) { 2 as I64 } else { 0 as I64 } + if k.GetBit(bitLo + 2) { 4 as I64 } else { 0 as I64 } + if k.GetBit(bitLo + 3) { 8 as I64 } else { 0 as I64 }
+		let nib = (if k.GetBit(bitLo) { 1 as I64 } else { 0 as I64 }) + (if k.GetBit(bitLo + 1) { 2 as I64 } else { 0 as I64 }) + (if k.GetBit(bitLo + 2) { 4 as I64 } else { 0 as I64 }) + (if k.GetBit(bitLo + 3) { 8 as I64 } else { 0 as I64 })
 		if nib != 0 {
 			acc = JacAdd(acc, tbl[nib])
 		}
@@ -878,7 +878,7 @@ fun EncodeDerInt(u: U256) -> List[U8] {
 		start += 1
 	}
 	let needZero = raw[start] & 0x80 as U8 != 0 as U8
-	let contentLen = 32 - start + if needZero { 1 } else { 0 }
+	let contentLen = 32 - start + (if needZero { 1 } else { 0 })
 	let out: List[U8] = [0x02 as U8, contentLen as U8]
 	if needZero {
 		out.Push(0 as U8)
@@ -1091,7 +1091,6 @@ pub fun Sm2Verify(pubKey: Sm2PublicKey, userId: List[U8], msg: List[U8], sig: Sm
 	if sig.s.IsZero() || sig.s.Cmp(n) >= 0 { return false }
 
 	let e = match Sm2DigestMessage(userId, pubKey, msg) {
-
 		.Ok(v) => v
 		.Err(_) => return false
 	}

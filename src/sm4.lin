@@ -674,11 +674,31 @@ fun GcmGctr(cipher: Sm4Cipher, icb: List[U8], data: List[U8]) -> List[U8] ! Stri
 	.Ok(out)
 }
 
+fun Sm4GcmValidateNonce(nonce: List[U8]) -> Unit ! String {
+	if nonce.Len() != SM4_GCM_NONCE_SIZE {
+		return .Err("sm4-gcm: nonce must be exactly 12 bytes")
+	}
+	.Ok(.())
+}
+
+fun Sm4GcmValidateTagLen(tagLen: I64) -> Unit ! String {
+	if tagLen < 12 || tagLen > SM4_GCM_TAG_SIZE {
+		return .Err("sm4-gcm: tagLen must be 12..16 bytes")
+	}
+	.Ok(.())
+}
+
 /// Encrypts and authenticates `plaintext` under SM4-GCM (RFC 8998 / NIST SP 800-38D).
-/// Any non-empty nonce is supported per SP 800-38D (12-byte nonce is the recommended fast path);
-/// returns `ciphertext || tag` where the authentication tag is fixed at 16 bytes.
+/// Requires a 12-byte nonce and returns `ciphertext || tag` with the full 16-byte tag.
 pub fun Sm4GcmSeal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! String {
-	if nonce.Len() == 0 { return .Err("sm4-gcm: nonce must not be empty") }
+	Sm4GcmSealWithTagLen(key, nonce, plaintext, aad, SM4_GCM_TAG_SIZE)
+}
+
+/// Encrypts and authenticates `plaintext` under SM4-GCM with a truncated authentication tag.
+/// Requires a 12-byte nonce; `tagLen` must be in `12..16` bytes (NIST SP 800-38D §5.2.1.2).
+pub fun Sm4GcmSealWithTagLen(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8], tagLen: I64) -> List[U8] ! String {
+	try Sm4GcmValidateNonce(nonce)
+	try Sm4GcmValidateTagLen(tagLen)
 	let cipher = try Sm4Cipher.New(key)
 	let zeroBlock = ZeroBytes(16)
 	let hBytes = cipher.EncryptBlockAt(zeroBlock, 0)
@@ -689,14 +709,14 @@ pub fun Sm4GcmSeal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: Lis
 	let s = Gf128ToBytes(GhashTable(table, aad, ct))
 	let ej0 = cipher.EncryptBlockAt(j0, 0)
 
-	let out = ZeroBytes(ct.Len() + SM4_GCM_TAG_SIZE)
+	let out = ZeroBytes(ct.Len() + tagLen)
 	var i: I64 = 0
 	for i < ct.Len() {
 		out.Set(i, ct[i])
 		i += 1
 	}
 	i = 0
-	for i < SM4_GCM_TAG_SIZE {
+	for i < tagLen {
 		out.Set(ct.Len() + i, s[i] ^ ej0[i])
 		i += 1
 	}
@@ -705,9 +725,16 @@ pub fun Sm4GcmSeal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: Lis
 
 /// Verifies the 16-byte authentication tag in constant time and decrypts SM4-GCM `ciphertextWithTag`.
 pub fun Sm4GcmOpen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! String {
-	if nonce.Len() == 0 { return .Err("sm4-gcm: nonce must not be empty") }
-	if ciphertextWithTag.Len() < SM4_GCM_TAG_SIZE {
-		return .Err("sm4-gcm: ciphertext shorter than 16-byte authentication tag")
+	Sm4GcmOpenWithTagLen(key, nonce, ciphertextWithTag, aad, SM4_GCM_TAG_SIZE)
+}
+
+/// Verifies a `tagLen`-byte truncated authentication tag in constant time and decrypts SM4-GCM `ciphertextWithTag`.
+/// Requires a 12-byte nonce; `tagLen` must be in `12..16` bytes.
+pub fun Sm4GcmOpenWithTagLen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8], tagLen: I64) -> List[U8] ! String {
+	try Sm4GcmValidateNonce(nonce)
+	try Sm4GcmValidateTagLen(tagLen)
+	if ciphertextWithTag.Len() < tagLen {
+		return .Err("sm4-gcm: ciphertext shorter than ${tagLen}-byte authentication tag")
 	}
 	let cipher = try Sm4Cipher.New(key)
 	let zeroBlock = ZeroBytes(16)
@@ -716,7 +743,7 @@ pub fun Sm4GcmOpen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], 
 	let table = GfTableFromH(h)
 	let j0 = GcmComputeJ0(h, nonce)
 
-	let ctLen = ciphertextWithTag.Len() - SM4_GCM_TAG_SIZE
+	let ctLen = ciphertextWithTag.Len() - tagLen
 	let ct = SliceBytes(ciphertextWithTag, 0, ctLen)
 	let providedTag = SliceBytes(ciphertextWithTag, ctLen, ciphertextWithTag.Len())
 
@@ -724,7 +751,7 @@ pub fun Sm4GcmOpen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], 
 	let ej0 = cipher.EncryptBlockAt(j0, 0)
 	let expectedTag: List[U8] = []
 	var i: I64 = 0
-	for i < SM4_GCM_TAG_SIZE {
+	for i < tagLen {
 		expectedTag.Push(s[i] ^ ej0[i])
 		i += 1
 	}

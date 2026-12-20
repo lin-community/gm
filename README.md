@@ -16,7 +16,7 @@ Pure-Lin Chinese National Cryptography (国密) library implementing **SM3**, **
   - `Sm4EcbEncrypt` / `Sm4EcbDecrypt` (PKCS#7)
   - `Sm4CbcEncrypt` / `Sm4CbcDecrypt` (PKCS#7)
   - `Sm4CtrCrypt`
-  - **SM4-GCM AEAD (RFC 8998 / NIST SP 800-38D)**: `Sm4GcmSeal` / `Sm4GcmOpen` with branchless constant-time GHASH and constant-time tag verification
+  - **SM4-GCM AEAD (RFC 8998 / NIST SP 800-38D)**: `Sm4GcmSeal` / `Sm4GcmOpen` require a 12-byte nonce and emit/verify the full 16-byte tag; additive `Sm4GcmSealWithTagLen` / `Sm4GcmOpenWithTagLen` support truncated 12..16-byte tags, with branchless constant-time GHASH and constant-time tag verification
 - **SM2 (GM/T 0003-2012 / GB/T 32918-2016)** — `src/sm2.lin`
   - Fixed-width 256-bit unsigned modular arithmetic (`U256`) with fast Solinas prime reduction modulo `sm2p256v1` prime `p`
   - Jacobian projective point arithmetic (`sm2p256v1`), on-curve validation (`Sm2IsOnCurve`), uncompressed (`04||x||y`) & compressed (`02/03||x`) SEC1 point codecs
@@ -66,6 +66,8 @@ let recovered = try priv.Decrypt(ct, .C1C3C2)
 
 ## Security Notes
 
+- **SM4-GCM nonce & tag length**: `Sm4GcmSeal` / `Sm4GcmOpen` enforce the canonical 12-byte SP 800-38D nonce and 16-byte tag (rejecting empty/other nonce lengths and truncated tags). Use `Sm4GcmSealWithTagLen` / `Sm4GcmOpenWithTagLen` only when a truncated 12..16-byte tag is required by a peer protocol.
+- **Byte/hex helpers (SH-2/SH-10)**: The local byte/hex helpers in `src/sm3.lin` duplicate the workspace `bytes` package; migration is blocked because `lin-community/bytes` is not yet published in the offline registry and path dependencies are not allowed.
 - **AEAD recommended**: Prefer `Sm4GcmSeal` / `Sm4GcmOpen` over unauthenticated modes (`Sm4Ecb*`, `Sm4Cbc*`, `Sm4CtrCrypt`). Never reuse a `(key, nonce)` pair under SM4-GCM or SM4-CTR.
 - **Deterministic helpers (`*WithK`)**: `Sm2SignWithK` and `Sm2EncryptWithK` are intended strictly for Known-Answer Testing (KAT). Reusing an ephemeral scalar `k` across two SM2 signatures exposes the private key. In production, always use `Sm2Sign` and `Sm2Encrypt`, which draw ephemeral randomness from `std.rand`.
 - **Constant-time considerations**: Tag/MAC checks (`ConstantTimeEqual`, `VerifyHmacSm3`, `Sm4GcmOpen`, `Sm2Decrypt`) and GHASH multiplication avoid secret-dependent branches. However, pure-Lin big-integer and table-based S-box operations are not formally audited against hardware microarchitectural side channels (cache-timing / power analysis).

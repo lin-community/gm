@@ -206,7 +206,6 @@ fun TestSm4BlockAndMillionRoundVectors(t: ^testing.Test) {
 	}
 
 	let ct1 = match cipher.EncryptBlock(pt) {
-
 		.Ok(v) => v
 		.Err(e) => {
 			t.Fail(e)
@@ -217,7 +216,6 @@ fun TestSm4BlockAndMillionRoundVectors(t: ^testing.Test) {
 	t.Equal(BytesToHex(ct1), "681edf34d206965e86b3e94f536e4246")
 
 	let dec1 = match cipher.DecryptBlock(ct1) {
-
 		.Ok(v) => v
 		.Err(e) => {
 			t.Fail(e)
@@ -228,7 +226,6 @@ fun TestSm4BlockAndMillionRoundVectors(t: ^testing.Test) {
 	t.Assert(ConstantTimeEqual(dec1, pt), "SM4 decrypt must invert encrypt")
 
 	let ct1m = match cipher.EncryptBlockRepeated(pt, 1000000) {
-
 		.Ok(v) => v
 		.Err(e) => {
 			t.Fail(e)
@@ -273,7 +270,6 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 		t.Assert(ConstantTimeEqual(ecbPt, pt), "SM4-ECB round-trip failed")
 
 		let cbcCt = match Sm4CbcEncrypt(key, iv, pt) {
-
 			.Ok(v) => v
 			.Err(e) => {
 				t.Fail(e)
@@ -282,7 +278,6 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 		}
 
 		let cbcPt = match Sm4CbcDecrypt(key, iv, cbcCt) {
-
 			.Ok(v) => v
 			.Err(e) => {
 				t.Fail(e)
@@ -293,7 +288,6 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 		t.Assert(ConstantTimeEqual(cbcPt, pt), "SM4-CBC round-trip failed")
 
 		let ctrCt = match Sm4CtrCrypt(key, iv, pt) {
-
 			.Ok(v) => v
 			.Err(e) => {
 				t.Fail(e)
@@ -302,7 +296,6 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 		}
 
 		let ctrPt = match Sm4CtrCrypt(key, iv, ctrCt) {
-
 			.Ok(v) => v
 			.Err(e) => {
 				t.Fail(e)
@@ -335,7 +328,6 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 	let expectedCtAndTag = "17f399f08c67d5ee19d0dc9969c4bb7d5fd46fd3756489069157b282bb200735d82710ca5c22f0ccfa7cbf93d496ac15a56834cbcf98c397b4024a2691233b8d83de3541e4c2b58177e065a9bf7b62ec"
 
 	let sealed = match Sm4GcmSeal(gcmKey, gcmNonce, gcmPt, gcmAad) {
-
 		.Ok(v) => v
 		.Err(e) => {
 			t.Fail(e)
@@ -346,7 +338,6 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 	t.Equal(BytesToHex(sealed), expectedCtAndTag)
 
 	let opened = match Sm4GcmOpen(gcmKey, gcmNonce, sealed, gcmAad) {
-
 		.Ok(v) => v
 		.Err(e) => {
 			t.Fail(e)
@@ -373,10 +364,9 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 		t.Fail("expected SM4-GCM tag failure on tampered AAD")
 	}
 
-	// Non-12-byte nonce (16 bytes) & empty plaintext
-	let longNonce = MustHex(t, "00112233445566778899aabbccddeeff")
+	// Empty plaintext with canonical 12-byte nonce
 	let emptyBytes: List[U8] = []
-	let sealedEmpty = match Sm4GcmSeal(gcmKey, longNonce, emptyBytes, gcmAad) {
+	let sealedEmpty = match Sm4GcmSeal(gcmKey, gcmNonce, emptyBytes, gcmAad) {
 		.Ok(v) => v
 		.Err(e) => {
 			t.Fail(e)
@@ -384,7 +374,7 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 		}
 	}
 	t.Equal(sealedEmpty.Len(), 16)
-	let openedEmpty = match Sm4GcmOpen(gcmKey, longNonce, sealedEmpty, gcmAad) {
+	let openedEmpty = match Sm4GcmOpen(gcmKey, gcmNonce, sealedEmpty, gcmAad) {
 		.Ok(v) => v
 		.Err(e) => {
 			t.Fail(e)
@@ -393,9 +383,69 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 	}
 	t.Equal(openedEmpty.Len(), 0)
 
-	// Empty nonce and short ciphertext (< 16 bytes) must error
+	// Nonce must be exactly 12 bytes (GM-5): empty, 11-byte, and 16-byte nonces must error
 	if let .Ok(_) = Sm4GcmSeal(gcmKey, emptyBytes, gcmPt, gcmAad) {
 		t.Fail("expected SM4-GCM seal error on empty nonce")
+	}
+	let shortNonce = MustHex(t, "00112233445566778899aa")
+	if let .Ok(_) = Sm4GcmSeal(gcmKey, shortNonce, gcmPt, gcmAad) {
+		t.Fail("expected SM4-GCM seal error on 11-byte nonce")
+	}
+	let longNonce = MustHex(t, "00112233445566778899aabbccddeeff")
+	if let .Ok(_) = Sm4GcmSeal(gcmKey, longNonce, gcmPt, gcmAad) {
+		t.Fail("expected SM4-GCM seal error on 16-byte nonce")
+	}
+	if let .Ok(_) = Sm4GcmOpen(gcmKey, longNonce, sealed, gcmAad) {
+		t.Fail("expected SM4-GCM open error on 16-byte nonce")
+	}
+
+	// Additive tagLen overloads: 12..16-byte truncated tags round-trip and truncate the full tag
+	var tagLen: I64 = 12
+	for tagLen <= 16 {
+		let sealedT = match Sm4GcmSealWithTagLen(gcmKey, gcmNonce, gcmPt, gcmAad, tagLen) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+		t.Equal(sealedT.Len(), gcmPt.Len() + tagLen)
+		t.Assert(ConstantTimeEqual(SliceBytes(sealedT, 0, gcmPt.Len()), SliceBytes(sealed, 0, gcmPt.Len())), "SM4-GCM truncated tag must not change ciphertext")
+		// Truncated tag is a prefix of the full 16-byte tag.
+		let sealedFull = SliceBytes(sealedT, gcmPt.Len(), sealedT.Len())
+		let fullTagPrefix = SliceBytes(sealed, gcmPt.Len(), gcmPt.Len() + tagLen)
+		t.Assert(ConstantTimeEqual(sealedFull, fullTagPrefix), "SM4-GCM tag prefix mismatch for tagLen=${tagLen}")
+		let openedT = match Sm4GcmOpenWithTagLen(gcmKey, gcmNonce, sealedT, gcmAad, tagLen) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+		t.Assert(ConstantTimeEqual(openedT, gcmPt), "SM4-GCM truncated-tag round-trip failed for tagLen=${tagLen}")
+		let badT = CloneBytes(sealedT)
+		badT.Set(badT.Len() - 1, badT[badT.Len() - 1] ^ 1 as U8)
+		if let .Ok(_) = Sm4GcmOpenWithTagLen(gcmKey, gcmNonce, badT, gcmAad, tagLen) {
+			t.Fail("expected SM4-GCM tag failure on tampered ${tagLen}-byte tag")
+		}
+		// A tag sized for one length must not verify under a different tagLen.
+		if tagLen > 12 {
+			if let .Ok(_) = Sm4GcmOpenWithTagLen(gcmKey, gcmNonce, sealedT, gcmAad, tagLen - 1) {
+				t.Fail("expected SM4-GCM tagLen mismatch failure")
+			}
+		}
+		tagLen += 1
+	}
+
+	// Invalid tag lengths and short ciphertext must error
+	if let .Ok(_) = Sm4GcmSealWithTagLen(gcmKey, gcmNonce, gcmPt, gcmAad, 11) {
+		t.Fail("expected SM4-GCM seal error on tagLen=11")
+	}
+	if let .Ok(_) = Sm4GcmSealWithTagLen(gcmKey, gcmNonce, gcmPt, gcmAad, 17) {
+		t.Fail("expected SM4-GCM seal error on tagLen=17")
+	}
+	if let .Ok(_) = Sm4GcmOpenWithTagLen(gcmKey, gcmNonce, sealed, gcmAad, 11) {
+		t.Fail("expected SM4-GCM open error on tagLen=11")
 	}
 	if let .Ok(_) = Sm4GcmOpen(gcmKey, gcmNonce, RepeatByte(0 as U8, 15), gcmAad) {
 		t.Fail("expected SM4-GCM open error on short ciphertext")
@@ -424,7 +474,6 @@ fun TestSm2CurveAndPointCodecs(t: ^testing.Test) {
 	t.Equal(gComp.Len(), 33)
 
 	let decU = match Sm2PublicKey.FromBytes(gUncomp) {
-
 		.Ok(p) => p
 		.Err(e) => {
 			t.Fail(e)
@@ -433,7 +482,6 @@ fun TestSm2CurveAndPointCodecs(t: ^testing.Test) {
 	}
 
 	let decC = match Sm2PublicKey.FromBytes(gComp) {
-
 		.Ok(p) => p
 		.Err(e) => {
 			t.Fail(e)
@@ -554,7 +602,6 @@ fun TestSm2OfficialVectorsSignAndEncrypt(t: ^testing.Test) {
 	let expectedC2 = "21886ca989ca9c7d58087307ca93092d651efa"
 
 	let ctStd = match pubKey.EncryptWithK(pt, kBytes, .C1C3C2) {
-
 		.Ok(v) => v
 		.Err(e) => {
 			t.Fail(e)
@@ -565,7 +612,6 @@ fun TestSm2OfficialVectorsSignAndEncrypt(t: ^testing.Test) {
 	t.Equal(BytesToHex(ctStd), expectedC1 + expectedC3 + expectedC2)
 
 	let decStd = match priv.Decrypt(ctStd, .C1C3C2) {
-
 		.Ok(v) => v
 		.Err(e) => {
 			t.Fail(e)
@@ -576,7 +622,6 @@ fun TestSm2OfficialVectorsSignAndEncrypt(t: ^testing.Test) {
 	t.Equal(BytesToString(decStd), "encryption standard")
 
 	let ctLegacy = match pubKey.EncryptWithK(pt, kBytes, .C1C2C3) {
-
 		.Ok(v) => v
 		.Err(e) => {
 			t.Fail(e)
@@ -587,7 +632,6 @@ fun TestSm2OfficialVectorsSignAndEncrypt(t: ^testing.Test) {
 	t.Equal(BytesToHex(ctLegacy), expectedC1 + expectedC2 + expectedC3)
 
 	let decLegacy = match priv.Decrypt(ctLegacy, .C1C2C3) {
-
 		.Ok(v) => v
 		.Err(e) => {
 			t.Fail(e)
@@ -796,7 +840,6 @@ fun TestSm2RandomizedKeyGenSignAndEncrypt(t: ^testing.Test) {
 	let msg = StringToBytes("Lin pure SM2 randomized sign & encrypt round-trip message spanning > 64 bytes for multi-block SM2 KDF!")
 
 	let sig = match priv.Sign(uid, msg) {
-
 		.Ok(s) => s
 		.Err(e) => {
 			t.Fail(e)
@@ -807,7 +850,6 @@ fun TestSm2RandomizedKeyGenSignAndEncrypt(t: ^testing.Test) {
 	t.Assert(pubKey.Verify(uid, msg, sig), "randomized SM2 signature must verify")
 
 	let ctStd = match pubKey.Encrypt(msg, .C1C3C2) {
-
 		.Ok(v) => v
 		.Err(e) => {
 			t.Fail(e)
@@ -816,7 +858,6 @@ fun TestSm2RandomizedKeyGenSignAndEncrypt(t: ^testing.Test) {
 	}
 
 	let decStd = match priv.Decrypt(ctStd, .C1C3C2) {
-
 		.Ok(v) => v
 		.Err(e) => {
 			t.Fail(e)
@@ -827,7 +868,6 @@ fun TestSm2RandomizedKeyGenSignAndEncrypt(t: ^testing.Test) {
 	t.Assert(ConstantTimeEqual(decStd, msg), "randomized SM2 C1C3C2 round-trip failed")
 
 	let ctLeg = match pubKey.Encrypt(msg, .C1C2C3) {
-
 		.Ok(v) => v
 		.Err(e) => {
 			t.Fail(e)
@@ -836,7 +876,6 @@ fun TestSm2RandomizedKeyGenSignAndEncrypt(t: ^testing.Test) {
 	}
 
 	let decLeg = match priv.Decrypt(ctLeg, .C1C2C3) {
-
 		.Ok(v) => v
 		.Err(e) => {
 			t.Fail(e)
