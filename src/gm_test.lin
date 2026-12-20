@@ -651,6 +651,133 @@ fun TestSm2OfficialVectorsSignAndEncrypt(t: ^testing.Test) {
 	// Reject tampered signature s component
 	let badSig = Sm2Signature{ r: sig.r; s: FnAdd(sig.s, U256.One()) }
 	t.Assert(!pubKey.Verify(uid, msg, badSig), "tampered signature s must fail verify")
+
+	// Signature R()/S() accessors and private-key reconstruction with stored public key
+	t.Assert(sig.R().Eq(sig.r) && sig.S().Eq(sig.s), "Sm2Signature R()/S() accessors mismatch")
+	let recovered = match Sm2PrivateKey.FromBytesWithPublicKey(dBytes, pubKey) {
+		.Ok(k) => k
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Assert(recovered.PublicKey().x.Eq(pubKey.x) && recovered.PublicKey().y.Eq(pubKey.y), "FromBytesWithPublicKey mismatch")
+	if let .Ok(_) = Sm2PrivateKey.FromBytesWithPublicKey(dBytes, Sm2PublicKey{ x: U256.One(); y: U256.One() }) {
+		t.Fail("expected rejection of off-curve supplied public key")
+	}
+
+	// DER negative cases: empty, truncated, wrong tag, excessive length
+	if let .Ok(_) = Sm2Signature.FromDerBytes([]) {
+		t.Fail("expected rejection of empty DER signature")
+	}
+	if let .Ok(_) = Sm2Signature.FromDerBytes([0x30 as U8, 0x06 as U8, 0x02 as U8]) {
+		t.Fail("expected rejection of truncated DER signature")
+	}
+	if let .Ok(_) = Sm2Signature.FromDerBytes([0x31 as U8, 0x06 as U8, 0x02 as U8, 0x01 as U8, 0x01 as U8, 0x02 as U8, 0x01 as U8, 0x01 as U8]) {
+		t.Fail("expected rejection of non-SEQUENCE DER signature")
+	}
+}
+
+@Test
+fun TestInvFieldGoodAndPkcs7Boundaries(t: ^testing.Test) {
+	// Field inverse (binary extended Euclid) and order inverse sanity: a * a^-1 == 1
+	let p = Sm2CurveP()
+	let n = Sm2CurveN()
+	let one = U256.One()
+	let fpSamples: List[U256] = [U256.FromWordsBe(0 as U64, 0 as U64, 0 as U64, 2 as U64), U256.FromWordsBe(0 as U64, 0 as U64, 0 as U64, 3 as U64), Sm2CurveGx(), Sm2CurveGy(), U256SubRaw(p, one).val]
+	var i: I64 = 0
+	for i < fpSamples.Len() {
+		let a = fpSamples[i]
+		let inv = FpInv(a)
+		t.Assert(FpMul(a, inv).Eq(one), "FpInv inverse check failed")
+		t.Assert(inv.Cmp(p) < 0, "FpInv result must be reduced")
+		i += 1
+	}
+	t.Assert(FpInv(U256.Zero()).IsZero(), "FpInv(0) must be 0")
+
+	let fnSamples: List[U256] = [U256.FromWordsBe(0 as U64, 0 as U64, 0 as U64, 2 as U64), U256.FromWordsBe(0 as U64, 0 as U64, 0 as U64, 3 as U64), U256SubRaw(n, one).val]
+	i = 0
+	for i < fnSamples.Len() {
+		let a = fnSamples[i]
+		let inv = FnInv(a)
+		t.Assert(FnMul(a, inv).Eq(one), "FnInv/FnMul inverse check failed")
+		t.Assert(inv.Cmp(n) < 0, "FnInv result must be reduced")
+		i += 1
+	}
+	let prodCheck = FnMul(U256.FromWordsBe(0 as U64, 0 as U64, 0 as U64, 7 as U64), U256.FromWordsBe(0 as U64, 0 as U64, 0 as U64, 9 as U64))
+	t.Assert(prodCheck.Eq(U256.FromWordsBe(0 as U64, 0 as U64, 0 as U64, 63 as U64)), "FnMul small product mismatch")
+
+	// SM4 EncryptBlockInto / DecryptBlockInto bounds and equivalence
+	let key = MustHex(t, "0123456789abcdeffedcba9876543210")
+	let pt = MustHex(t, "0123456789abcdeffedcba9876543210")
+	let cipher = match Sm4Cipher.New(key) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	let dst = ZeroBytes(16)
+	match cipher.EncryptBlockInto(dst, 0, pt, 0) {
+		.Ok(_) => t.Equal(BytesToHex(dst), "681edf34d206965e86b3e94f536e4246")
+		.Err(e) => t.Fail(e)
+	}
+	let dec = ZeroBytes(16)
+	match cipher.DecryptBlockInto(dec, 0, dst, 0) {
+		.Ok(_) => t.Assert(ConstantTimeEqual(dec, pt), "EncryptBlockInto/DecryptBlockInto round-trip failed")
+		.Err(e) => t.Fail(e)
+	}
+	if let .Ok(_) = cipher.EncryptBlockInto(ZeroBytes(15), 0, pt, 0) {
+		t.Fail("expected error on short destination block")
+	}
+	if let .Ok(_) = cipher.EncryptBlockInto(dst, 0, ZeroBytes(15), 0) {
+		t.Fail("expected error on short source block")
+	}
+
+	// PKCS#7 padding boundaries and invalid inputs
+	let sizes: List[I64] = [0, 1, 15, 16, 17, 31, 32]
+	var si: I64 = 0
+	for si < sizes.Len() {
+		let nBytes = sizes[si]
+		let data = RepeatByte(0x5a as U8, nBytes)
+		let padded = match Pkcs7Pad(data, 16) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+		t.Assert(padded.Len() % 16 == 0, "padded length must be multiple of block size")
+		t.Equal(padded[padded.Len() - 1] as I64, padded.Len() - nBytes)
+		let unpadded = match Pkcs7Unpad(padded, 16) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+		t.Assert(ConstantTimeEqual(unpadded, data), "PKCS#7 pad/unpad round-trip failed")
+		si += 1
+	}
+	if let .Ok(_) = Pkcs7Pad(StringToBytes("x"), 0) {
+		t.Fail("expected invalid block size 0")
+	}
+	if let .Ok(_) = Pkcs7Pad(StringToBytes("x"), 256) {
+		t.Fail("expected invalid block size 256")
+	}
+	if let .Ok(_) = Pkcs7Unpad(StringToBytes("short"), 16) {
+		t.Fail("expected invalid padded length")
+	}
+	let zeroPad = RepeatByte(0 as U8, 16)
+	if let .Ok(_) = Pkcs7Unpad(zeroPad, 16) {
+		t.Fail("expected rejection of zero padding byte")
+	}
+	let badPad = ZeroBytes(16)
+	badPad.Set(15, 16 as U8)
+	badPad.Set(0, 1 as U8)
+	if let .Ok(_) = Pkcs7Unpad(badPad, 16) {
+		t.Fail("expected rejection of corrupted PKCS#7 padding")
+	}
 }
 
 @Test

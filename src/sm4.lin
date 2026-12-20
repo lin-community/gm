@@ -1,6 +1,17 @@
 //! GM/T 0002-2012 SM4 block cipher, ECB/CBC/CTR modes, PKCS#7 padding,
 //! and RFC 8998 / NIST SP 800-38D SM4-GCM authenticated encryption (AEAD).
 
+// GM/T 0002-2012 SM4 S-box in static .rodata (zero runtime construction).
+const SM4_SBOX: String = "֐\xE9\xFE\xCC\xE1=\xB7\x16\xB6\x14\xC2(\xFB,\x05+g\x9Av*\xBE\x04êD\x13&I\x86\x06\x99\x9CBP\xF4\x91\xEF\x98z3T\x0BC\xEDϬb\xE4\xB3\x1C\xA9\xC9\x08蕀ߔ\xFAu\x8F?\xA6G\x07\xA7\xFC\xF3s\x17\xBA\x83Y<\x19\xE6\x85O\xA8hk\x81\xB2qdڋ\xF8\xEB\x0FKpV\x9D5\x1E$\x0E^cXѢ%\"|;\x01!x\x87\xD4\0FW\x9F\xD3'RL6\x02\xE7\xA0\xC4Ȟ꿊\xD2@\xC78\xB5\xA3\xF7\xF2\xCE\xF9a\x15\xA1\xE0\xAE]\xA4\x9B4\x1AU\xAD\x9320\xF5\x8C\xB1\xE3\x1D\xF6\xE2.\x82f\xCA`\xC0)#\xAB\rSNo\xD5\xDB7E\xDE\xFD\x8E/\x03\xFFjrml[Q\x8D\x1B\xAF\x92\xBBݼ\x7F\x11\xD9\\A\x1F\x10Z\xD8\n\xC11\x88\xA5\xCD{\xBD-t\xD0\x12\xB8崰\x89i\x97J\x0C\x96w~e\xB9\xF1\t\xC5nƄ\x18\xF0}\xEC:\xDCM y\xEE_>\xD7\xCB9H"
+
+// Four merged GM/T 0002-2012 SM4 T-tables (T_i[v] = L(Sbox(v) << (24 - 8*i))) stored as
+// 4 * 256 little-endian U32 values in .rodata; T(x) = T0[b3] ^ T1[b2] ^ T2[b1] ^ T3[b0].
+const SM4_T_TABLE: String = "[[ՎBB\x92Ч\xA7\xEAM\xFB\xFB\xFD\x0633\xCF\xFC\x87\x87\xE2e\xF4\xF4=\xC9\xDE޵kXX\x16N\xDAڴnPP\x14D\x0B\x0B\xC1ʠ\xA0(\x88\xEF\xEF\xF8\x17\xB0\xB0,\x9C\x14\x14\x05\x11\xAC\xAC+\x87\x9D\x9Df\xFBjj\x98\xF2\xD9\xD9w\xAE\xA8\xA8*\x82\xFA\xFA\xBCF\x10\x10\x04\x14\x0F\x0F\xC0Ϫ\xAA\xA8\x02\x11\x11ETLL\x13_\x98\x98&\xBE%%Hm\x1A\x1A\x84\x9E\x18\x18\x06\x1Eff\x9B\xFDrr\x9E\xEC\t\tCJAAQ\x10\xD3\xD3\xF7$FF\x93տ\xBF\xECSbb\x9A\xF8\xE9\xE9{\x92\xCC\xCC3\xFFQQU\x04,,\x0B'\r\rBO\xB7\xB7\xEEY??\xCC󲲮\x1C\x89\x89cꓓ\xE7t\xCEα\x7Fpp\x1Cl\xA6\xA6\xAB\r''\xCA\xED  \x08(\xA3\xA3\xEBHVV\x97\xC1\x02\x02\x82\x80\x7F\x7FܣRR\x96\xC4\xEB\xEB\xF9\x12\xD5\xD5t\xA1>>\x8D\xB3\xFC\xFC?Ú\x9A\xA4>\x1D\x1DF[\x1C\x1C\x07\x1B\x9E\x9E\xA5;\xF3\xF3\xFF\x0C\xCF\xCF\xF0?\xCD\xCDr\xBF\\\\\x17K\xEA\xEA\xB8R\x0E\x0E\x81\x8FeeX=\xF0\xF0<\xCCdd\x19}\x9B\x9B\xE5~\x16\x16\x87\x91==Ns\xA2\xA2\xAA\x08\xA1\xA1iȭ\xADj\xC7\x06\x06\x83\x85\xCAʰz\xC5\xC5p\xB5\x91\x91e\xF4kkٲ..\x89\xA7\xE3\xE3\xFB\x18\xAF\xAF\xE8G<<\x0F3--Jg\xC1\xC1q\xB0YYW\x0Evv\x9F\xE9\xD4\xD45\xE1xx\x1Ef\x90\x90$\xB488\x0E6yy_&\x8D\x8Db\xEFaaY8GGҕ\x8A\x8A\xA0*\x94\x94%\xB1\x88\x88\"\xAA\xF1\xF1}\x8C\xEC\xEC;\xD7\x04\x04\x01\x05\x84\x84!\xA5\xE1\xE1y\x98\x1E\x1E\x85\x9BSSׄ\0\0\0\0\x19\x19G^]]V\x0B~~\x9D\xE3OOП\x9C\x9C'\xBBIIS\x1A11M|\xD8\xD86\xEE\x08\x08\x02\n\x9F\x9F\xE4{\x82\x82\xA2 \x13\x13\xC7\xD4##\xCB\xE8zz\x9C櫫\xE9B\xFE\xFE\xBDC**\x88\xA2KKњ\x01\x01A@\x1F\x1F\xC4\xDB\xE0\xE08\xD8\xD6ַa\x8E\x8E\xA1/\xDF\xDF\xF4+\xCB\xCB\xF1:;;\xCD\xF6\xE7\xE7\xFA\x1D\x85\x85`\xE5TT\x15A\x86\x86\xA3%\x83\x83\xE3`\xBA\xBA\xAC\x16uu\\)\x92\x92\xA64nn\x99\xF7\xD0\xD04\xE4hh\x1ArUUT\x01\xB6\xB6\xAF\x19NN\x91\xDF\xC8\xC82\xFA\xC0\xC00\xF0\xD7\xD7\xF6!22\x8E\xBC\xC6Ƴu\x8F\x8F\xE0ott\x1Di\xDB\xDB\xF5.\x8B\x8B\xE1j\xB8\xB8.\x96\n\n\x80\x8A\x99\x99g\xFE++\xC9⁁a\xE0\x03\x03\xC3\xC0\xA4\xA4)\x8D\x8C\x8C#\xAF\xAE\xAE\xA9\x0744\r9MMR\x1F99Ov\xBD\xBDn\xD3WWցooط\xDC\xDC7\xEB\x15\x15DQ{{ݦ\xF7\xF7\xFE\t::\x8C\xB6\xBC\xBC/\x93\x0C\x0C\x03\x0F\xFF\xFF\xFC\x03\xA9\xA9k\xC2\xC9\xC9s\xBA\xB5\xB5lٱ\xB1m\xDCmmZ7EEP\x1566\x8F\xB9ll\x1Bw\xBE\xBE\xAD\x13JJ\x90\xDA\xEE\xEE\xB9Wwwީ\xF2\xF2\xBEL\xFD\xFD~\x83DD\x11Uggڽqq],\x05\x05@E||\x1Fc@@\x10Pii[2cc۸((\n\"\x07\x07\xC2\xC5\xC4\xC41\xF5\"\"\x8A\xA8\x96\x96\xA7177\xCE\xF9\xED\xEDz\x97\xF6\xF6\xBFI\xB4\xB4-\x99\xD1\xD1u\xA4CCӐHH\x12Z\xE2\xE2\xBAX\x97\x97\xE6q\xD2Ҷd\xC2²p&&\x8B\xAD\xA5\xA5h\xCD^^\x95\xCB))Kb00\x0C<ZZ\x94\xCE\xDD\xDDv\xAB\xF9\xF9\x7F\x86\x95\x95d\xF1\xE6\xE6\xBB]\xC7\xC7\xF25$$\t-\x17\x17\xC6ѹ\xB9o\xD6\x1B\x1B\xC5\xDE\x12\x12\x86\x94``\x18x\xC3\xC3\xF30\xF5\xF5|\x89\xB3\xB3\xEF\\\xE8\xE8:\xD2ss߬55Ly\x80\x80 \xA0\xE5\xE5x\x9D\xBB\xBB\xEDV}}^#\xF8\xF8>\xC6__ԋ//\xC8\xE7\xE4\xE49\xDD!!Ih[Վ[B\x92\xD0B\xA7\xEAM\xA7\xFB\xFD\x06\xFB3\xCF\xFC3\x87\xE2e\x87\xF4=\xC9\xF4޵k\xDEX\x16NXڴn\xDAP\x14DP\x0B\xC1\xCA\x0B\xA0(\x88\xA0\xEF\xF8\x17\xEF\xB0,\x9C\xB0\x14\x05\x11\x14\xAC+\x87\xAC\x9Df\xFB\x9Dj\x98\xF2j\xD9w\xAE٨*\x82\xA8\xFA\xBCF\xFA\x10\x04\x14\x10\x0F\xC0\xCF\x0F\xAA\xA8\x02\xAA\x11ET\x11L\x13_L\x98&\xBE\x98%Hm%\x1A\x84\x9E\x1A\x18\x06\x1E\x18f\x9B\xFDfr\x9E\xECr\tCJ\tAQ\x10A\xD3\xF7$\xD3F\x93\xD5F\xBF\xECS\xBFb\x9A\xF8b\xE9{\x92\xE9\xCC3\xFF\xCCQU\x04Q,\x0B',\rBO\r\xB7\xEEY\xB7?\xCC\xF3?\xB2\xAE\x1C\xB2\x89cꉓ\xE7t\x93α\x7F\xCEp\x1Clp\xA6\xAB\r\xA6'\xCA\xED' \x08( \xA3\xEBH\xA3V\x97\xC1V\x02\x82\x80\x02\x7Fܣ\x7FR\x96\xC4R\xEB\xF9\x12\xEB\xD5t\xA1\xD5>\x8D\xB3>\xFC?\xC3\xFC\x9A\xA4>\x9A\x1DF[\x1D\x1C\x07\x1B\x1C\x9E\xA5;\x9E\xF3\xFF\x0C\xF3\xCF\xF0?\xCF\xCDr\xBF\xCD\\\x17K\\\xEA\xB8R\xEA\x0E\x81\x8F\x0EeX=e\xF0<\xCC\xF0d\x19}d\x9B\xE5~\x9B\x16\x87\x91\x16=Ns=\xA2\xAA\x08\xA2\xA1iȡ\xADjǭ\x06\x83\x85\x06ʰz\xCA\xC5p\xB5őe\xF4\x91kٲk.\x89\xA7.\xE3\xFB\x18\xE3\xAF\xE8G\xAF<\x0F3<-Jg-\xC1q\xB0\xC1YW\x0EYv\x9F\xE9v\xD45\xE1\xD4x\x1Efx\x90$\xB4\x908\x0E68y_&y\x8Db\xEF\x8DaY8aGҕG\x8A\xA0*\x8A\x94%\xB1\x94\x88\"\xAA\x88\xF1}\x8C\xF1\xEC;\xD7\xEC\x04\x01\x05\x04\x84!\xA5\x84\xE1y\x98\xE1\x1E\x85\x9B\x1ESׄS\0\0\0\0\x19G^\x19]V\x0B]~\x9D\xE3~OПO\x9C'\xBB\x9CIS\x1AI1M|1\xD86\xEE\xD8\x08\x02\n\x08\x9F\xE4{\x9F\x82\xA2 \x82\x13\xC7\xD4\x13#\xCB\xE8#z\x9C\xE6z\xAB\xE9B\xAB\xFE\xBDC\xFE*\x88\xA2*KњK\x01A@\x01\x1F\xC4\xDB\x1F\xE08\xD8\xE0ַa֎\xA1/\x8E\xDF\xF4+\xDF\xCB\xF1:\xCB;\xCD\xF6;\xE7\xFA\x1D\xE7\x85`\xE5\x85T\x15AT\x86\xA3%\x86\x83\xE3`\x83\xBA\xAC\x16\xBAu\\)u\x92\xA64\x92n\x99\xF7n\xD04\xE4\xD0h\x1ArhUT\x01U\xB6\xAF\x19\xB6N\x91\xDFN\xC82\xFA\xC8\xC00\xF0\xC0\xD7\xF6!\xD72\x8E\xBC2ƳuƏ\xE0o\x8Ft\x1Dit\xDB\xF5.ۋ\xE1j\x8B\xB8.\x96\xB8\n\x80\x8A\n\x99g\xFE\x99+\xC9\xE2+\x81a\xE0\x81\x03\xC3\xC0\x03\xA4)\x8D\xA4\x8C#\xAF\x8C\xAE\xA9\x07\xAE4\r94MR\x1FM9Ov9\xBDnӽWցWoطo\xDC7\xEB\xDC\x15DQ\x15{ݦ{\xF7\xFE\t\xF7:\x8C\xB6:\xBC/\x93\xBC\x0C\x03\x0F\x0C\xFF\xFC\x03\xFF\xA9k©\xC9s\xBAɵlٵ\xB1mܱmZ7mEP\x15E6\x8F\xB96l\x1Bwl\xBE\xAD\x13\xBEJ\x90\xDAJ\xEE\xB9W\xEEwީw\xF2\xBEL\xF2\xFD~\x83\xFDD\x11UDgڽgq],q\x05@E\x05|\x1Fc|@\x10P@i[2ic۸c(\n\"(\x07\xC2\xC5\x07\xC41\xF5\xC4\"\x8A\xA8\"\x96\xA71\x967\xCE\xF97\xEDz\x97\xED\xF6\xBFI\xF6\xB4-\x99\xB4\xD1u\xA4\xD1CӐCH\x12ZH\xE2\xBAX\xE2\x97\xE6q\x97Ҷd\xD2²p\xC2&\x8B\xAD&\xA5hͥ^\x95\xCB^)Kb)0\x0C<0Z\x94\xCEZ\xDDv\xAB\xDD\xF9\x7F\x86\xF9\x95d\xF1\x95\xE6\xBB]\xE6\xC7\xF25\xC7$\t-$\x17\xC6\xD1\x17\xB9oֹ\x1B\xC5\xDE\x1B\x12\x86\x94\x12`\x18x`\xC3\xF30\xC3\xF5|\x89\xF5\xB3\xEF\\\xB3\xE8:\xD2\xE8s߬s5Ly5\x80 \xA0\x80\xE5x\x9D\xE5\xBB\xEDV\xBB}^#}\xF8>\xC6\xF8_ԋ_/\xC8\xE7/\xE49\xDD\xE4!Ih!Վ[[\x92\xD0BB\xEAM\xA7\xA7\xFD\x06\xFB\xFB\xCF\xFC33\xE2e\x87\x87=\xC9\xF4\xF4\xB5k\xDE\xDE\x16NXX\xB4n\xDA\xDA\x14DPP\xC1\xCA\x0B\x0B(\x88\xA0\xA0\xF8\x17\xEF\xEF,\x9C\xB0\xB0\x05\x11\x14\x14+\x87\xAC\xACf\xFB\x9D\x9D\x98\xF2jjw\xAE\xD9\xD9*\x82\xA8\xA8\xBCF\xFA\xFA\x04\x14\x10\x10\xC0\xCF\x0F\x0F\xA8\x02\xAA\xAAET\x11\x11\x13_LL&\xBE\x98\x98Hm%%\x84\x9E\x1A\x1A\x06\x1E\x18\x18\x9B\xFDff\x9E\xECrrCJ\t\tQ\x10AA\xF7$\xD3ӓ\xD5FF\xECS\xBF\xBF\x9A\xF8bb{\x92\xE9\xE93\xFF\xCC\xCCU\x04QQ\x0B',,BO\r\r\xEEY\xB7\xB7\xCC\xF3??\xAE\x1C\xB2\xB2cꉉ\xE7t\x93\x93\xB1\x7F\xCE\xCE\x1Clpp\xAB\r\xA6\xA6\xCA\xED''\x08(  \xEBH\xA3\xA3\x97\xC1VV\x82\x80\x02\x02ܣ\x7F\x7F\x96\xC4RR\xF9\x12\xEB\xEBt\xA1\xD5Ս\xB3>>?\xC3\xFC\xFC\xA4>\x9A\x9AF[\x1D\x1D\x07\x1B\x1C\x1C\xA5;\x9E\x9E\xFF\x0C\xF3\xF3\xF0?\xCF\xCFr\xBF\xCD\xCD\x17K\\\\\xB8R\xEAꁏ\x0E\x0EX=ee<\xCC\xF0\xF0\x19}dd\xE5~\x9B\x9B\x87\x91\x16\x16Ns==\xAA\x08\xA2\xA2iȡ\xA1jǭ\xAD\x83\x85\x06\x06\xB0z\xCA\xCAp\xB5\xC5\xC5e\xF4\x91\x91ٲkk\x89\xA7..\xFB\x18\xE3\xE3\xE8G\xAF\xAF\x0F3<<Jg--q\xB0\xC1\xC1W\x0EYY\x9F\xE9vv5\xE1\xD4\xD4\x1Efxx$\xB4\x90\x90\x0E688_&yybY8aaҕGG\xA0*\x8A\x8A%\xB1\x94\x94\"\xAA\x88\x88}\x8C\xF1\xF1;\xD7\xEC\xEC\x01\x05\x04\x04!\xA5\x84\x84y\x98\xE1ᅛ\x1E\x1EׄSS\0\0\0\0G^\x19\x19V\x0B]]\x9D\xE3~~ПOO'\xBB\x9C\x9CS\x1AIIM|116\xEE\xD8\xD8\x02\n\x08\x08\xE4{\x9F\x9F\xA2 \x82\x82\xC7\xD4\x13\x13\xCB\xE8##\x9C\xE6zz\xE9B\xAB\xAB\xBDC\xFE\xFE\x88\xA2**њKKA@\x01\x01\xC4\xDB\x1F\x1F8\xD8\xE0\xE0\xB7a\xD6֡/\x8E\x8E\xF4+\xDF\xDF\xF1:\xCB\xCB\xCD\xF6;;\xFA\x1D\xE7\xE7`充\x15ATT\xA3%\x86\x86\xE3`\x83\x83\xAC\x16\xBA\xBA\\)uu\xA64\x92\x92\x99\xF7nn4\xE4\xD0\xD0\x1ArhhT\x01UU\xAF\x19\xB6\xB6\x91\xDFNN2\xFA\xC8\xC80\xF0\xC0\xC0\xF6!\xD7׎\xBC22\xB3u\xC6\xC6\xE0o\x8F\x8F\x1Ditt\xF5.\xDB\xDB\xE1j\x8B\x8B.\x96\xB8\xB8\x80\x8A\n\ng\xFE\x99\x99\xC9\xE2++a\xE0\x81\x81\xC3\xC0\x03\x03)\x8D\xA4\xA4#\xAF\x8C\x8C\xA9\x07\xAE\xAE\r944R\x1FMMOv99nӽ\xBDցWWطoo7\xEB\xDC\xDCDQ\x15\x15ݦ{{\xFE\t\xF7\xF7\x8C\xB6::/\x93\xBC\xBC\x03\x0F\x0C\x0C\xFC\x03\xFF\xFFk©\xA9s\xBA\xC9\xC9lٵ\xB5mܱ\xB1Z7mmP\x15EE\x8F\xB966\x1Bwll\xAD\x13\xBE\xBE\x90\xDAJJ\xB9W\xEE\xEEީww\xBEL\xF2\xF2~\x83\xFD\xFD\x11UDDڽgg],qq@E\x05\x05\x1Fc||\x10P@@[2ii۸cc\n\"((\xC2\xC5\x07\x071\xF5\xC4Ċ\xA8\"\"\xA71\x96\x96\xCE\xF977z\x97\xED\xED\xBFI\xF6\xF6-\x99\xB4\xB4u\xA4\xD1\xD1ӐCC\x12ZHH\xBAX\xE2\xE2\xE6q\x97\x97\xB6d\xD2Ҳp\xC2\xAD&&hͥ\xA5\x95\xCB^^Kb))\x0C<00\x94\xCEZZv\xAB\xDD\xDD\x7F\x86\xF9\xF9d񕕻]\xE6\xE6\xF25\xC7\xC7\t-$$\xC6\xD1\x17\x17oֹ\xB9\xC5\xDE\x1B\x1B\x86\x94\x12\x12\x18x``\xF30\xC3\xC3|\x89\xF5\xF5\xEF\\\xB3\xB3:\xD2\xE8\xE8߬ssLy55 \xA0\x80\x80x\x9D\xE5\xE5\xEDV\xBB\xBB^#}}>\xC6\xF8\xF8ԋ__\xC8\xE7//9\xDD\xE4\xE4Ih!!\x8E[[\xD5\xD0BB\x92M\xA7\xA7\xEA\x06\xFB\xFB\xFD\xFC33\xCFe\x87\x87\xE2\xC9\xF4\xF4=k\xDE޵NXX\x16n\xDAڴDPP\x14\xCA\x0B\x0B\xC1\x88\xA0\xA0(\x17\xEF\xEF\xF8\x9C\xB0\xB0,\x11\x14\x14\x05\x87\xAC\xAC+\xFB\x9D\x9Df\xF2jj\x98\xAE\xD9\xD9w\x82\xA8\xA8*F\xFA\xFA\xBC\x14\x10\x10\x04\xCF\x0F\x0F\xC0\x02\xAA\xAA\xA8T\x11\x11E_LL\x13\xBE\x98\x98&m%%H\x9E\x1A\x1A\x84\x1E\x18\x18\x06\xFDff\x9B\xECrr\x9EJ\t\tC\x10AAQ$\xD3\xD3\xF7\xD5FF\x93S\xBF\xBF\xEC\xF8bb\x9A\x92\xE9\xE9{\xFF\xCC\xCC3\x04QQU',,\x0BO\r\rBY\xB7\xB7\xEE\xF3??\xCC\x1C\xB2\xB2\xAEꉉct\x93\x93\xE7\x7F\xCEαlpp\x1C\r\xA6\xA6\xAB\xED''\xCA(  \x08H\xA3\xA3\xEB\xC1VV\x97\x80\x02\x02\x82\xA3\x7F\x7F\xDC\xC4RR\x96\x12\xEB\xEB\xF9\xA1\xD5\xD5t\xB3>>\x8D\xC3\xFC\xFC?>\x9A\x9A\xA4[\x1D\x1DF\x1B\x1C\x1C\x07;\x9E\x9E\xA5\x0C\xF3\xF3\xFF?\xCF\xCF\xF0\xBF\xCD\xCDrK\\\\\x17R\xEA긏\x0E\x0E\x81=eeX\xCC\xF0\xF0<}dd\x19~\x9B\x9B\xE5\x91\x16\x16\x87s==N\x08\xA2\xA2\xAAȡ\xA1iǭ\xADj\x85\x06\x06\x83z\xCAʰ\xB5\xC5\xC5p\xF4\x91\x91e\xB2kk٧..\x89\x18\xE3\xE3\xFBG\xAF\xAF\xE83<<\x0Fg--J\xB0\xC1\xC1q\x0EYYW\xE9vv\x9F\xE1\xD4\xD45fxx\x1E\xB4\x90\x90$688\x0E&yy_b8aaY\x95GG\xD2*\x8A\x8A\xA0\xB1\x94\x94%\xAA\x88\x88\"\x8C\xF1\xF1}\xD7\xEC\xEC;\x05\x04\x04\x01\xA5\x84\x84!\x98\xE1\xE1y\x9B\x1E\x1E\x85\x84SS\xD7\0\0\0\0^\x19\x19G\x0B]]V\xE3~~\x9D\x9FOOл\x9C\x9C'\x1AIIS|11M\xEE\xD8\xD86\n\x08\x08\x02{\x9F\x9F\xE4 \x82\x82\xA2\xD4\x13\x13\xC7\xE8##\xCB\xE6zz\x9CB\xAB\xAB\xE9C\xFE\xFE\xBD\xA2**\x88\x9AKK\xD1@\x01\x01A\xDB\x1F\x1F\xC4\xD8\xE0\xE08a\xD6ַ/\x8E\x8E\xA1+\xDF\xDF\xF4:\xCB\xCB\xF1\xF6;;\xCD\x1D\xE7\xE7\xFA充`ATT\x15%\x86\x86\xA3`\x83\x83\xE3\x16\xBA\xBA\xAC)uu\\4\x92\x92\xA6\xF7nn\x99\xE4\xD0\xD04rhh\x1A\x01UUT\x19\xB6\xB6\xAF\xDFNN\x91\xFA\xC8\xC82\xF0\xC0\xC00!\xD7\xD7\xF6\xBC22\x8Eu\xC6Ƴo\x8F\x8F\xE0itt\x1D.\xDB\xDB\xF5j\x8B\x8Bᖸ\xB8.\x8A\n\n\x80\xFE\x99\x99g\xE2++\xC9\xE0\x81\x81a\xC0\x03\x03Í\xA4\xA4)\xAF\x8C\x8C#\x07\xAE\xAE\xA9944\r\x1FMMRv99Oӽ\xBDn\x81WWַoo\xD8\xEB\xDC\xDC7Q\x15\x15D\xA6{{\xDD\t\xF7\xF7\xFE\xB6::\x8C\x93\xBC\xBC/\x0F\x0C\x0C\x03\x03\xFF\xFF\xFC©\xA9k\xBA\xC9\xC9sٵ\xB5lܱ\xB1m7mmZ\x15EEP\xB966\x8Fwll\x1B\x13\xBE\xBE\xAD\xDAJJ\x90W\xEEww\xDEL\xF2\xF2\xBE\x83\xFD\xFD~UDD\x11\xBDgg\xDA,qq]E\x05\x05@c||\x1FP@@\x102ii[\xB8cc\xDB\"((\n\xC5\x07\x07\xC2\xF5\xC4\xC41\xA8\"\"\x8A1\x96\x96\xA7\xF977Η\xED\xEDzI\xF6\xF6\xBF\x99\xB4\xB4-\xA4\xD1\xD1u\x90CC\xD3ZHH\x12X\xE2\xE2\xBAq\x97\x97\xE6d\xD2Ҷp\xC2²\xAD&&\x8Bͥ\xA5h\xCB^^\x95b))K<00\x0C\xCEZZ\x94\xAB\xDD\xDDv\x86\xF9\xF9\x7F\xF1\x95\x95d]\xE6\xE6\xBB5\xC7\xC7\xF2-$$\t\xD1\x17\x17\xC6ֹ\xB9o\xDE\x1B\x1BŔ\x12\x12\x86x``\x180\xC3\xC3\xF3\x89\xF5\xF5|\\\xB3\xB3\xEF\xD2\xE8\xE8:\xACss\xDFy55L\xA0\x80\x80 \x9D\xE5\xE5xV\xBB\xBB\xED#}}^\xC6\xF8\xF8>\x8B__\xD4\xE7//\xC8\xDD\xE4\xE49h!!I"
+
+// NIST SP 800-38D / RFC 8998 SM4-GCM parameters
+const SM4_GCM_NONCE_SIZE: I64 = 12
+const SM4_GCM_TAG_SIZE: I64 = 16
+
 fun Sm4GfMul(aIn: U8, bIn: U8) -> U8 {
 	var a = aIn as U32
 	var b = bIn as U32
@@ -64,14 +75,8 @@ pub fun Sm4SboxByte(x: U8) -> U8 {
 	Sm4Affine(Sm4GfInv(Sm4Affine(x)))
 }
 
-fun Sm4BuildSbox() -> List[U8] {
-	let table: List[U8] = []
-	var i: I64 = 0
-	for i < 256 {
-		table.Push(Sm4SboxByte(i as U8))
-		i += 1
-	}
-	table
+fun Sm4SboxLookup(x: U8) -> U8 {
+	SM4_SBOX.ByteAt(x as I64)
 }
 
 fun Sm4Rotl32(x: U32, n: I64) -> U32 {
@@ -80,11 +85,11 @@ fun Sm4Rotl32(x: U32, n: I64) -> U32 {
 	x << s | x >> 32 as U32 - s
 }
 
-fun Sm4Tau(sbox: List[U8], a: U32) -> U32 {
-	let b0 = sbox[(a >> 24 & 0xFF as U32) as I64] as U32
-	let b1 = sbox[(a >> 16 & 0xFF as U32) as I64] as U32
-	let b2 = sbox[(a >> 8 & 0xFF as U32) as I64] as U32
-	let b3 = sbox[(a & 0xFF as U32) as I64] as U32
+fun Sm4Tau(a: U32) -> U32 {
+	let b0 = Sm4SboxLookup((a >> 24 & 0xFF as U32) as U8) as U32
+	let b1 = Sm4SboxLookup((a >> 16 & 0xFF as U32) as U8) as U32
+	let b2 = Sm4SboxLookup((a >> 8 & 0xFF as U32) as U8) as U32
+	let b3 = Sm4SboxLookup((a & 0xFF as U32) as U8) as U32
 	b0 << 24 | b1 << 16 | b2 << 8 | b3
 }
 
@@ -94,6 +99,16 @@ fun Sm4LinearL(b: U32) -> U32 {
 
 fun Sm4LinearLPrime(b: U32) -> U32 {
 	b ^ Sm4Rotl32(b, 13) ^ Sm4Rotl32(b, 23)
+}
+
+fun Sm4TTableEntry(byteVal: U32, tableIdx: I64) -> U32 {
+	let off = tableIdx * 1024 + byteVal as I64 * 4
+	SM4_T_TABLE.ByteAt(off) as U32 | SM4_T_TABLE.ByteAt(off + 1) as U32 << 8 | SM4_T_TABLE.ByteAt(off + 2) as U32 << 16 | SM4_T_TABLE.ByteAt(off + 3) as U32 << 24
+}
+
+/// Combined SM4 round transformation `L(tau(x))` via four 256-entry T-tables.
+fun Sm4TTable(x: U32) -> U32 {
+	Sm4TTableEntry(x >> 24 & 0xFF as U32, 0) ^ Sm4TTableEntry(x >> 16 & 0xFF as U32, 1) ^ Sm4TTableEntry(x >> 8 & 0xFF as U32, 2) ^ Sm4TTableEntry(x & 0xFF as U32, 3)
 }
 
 fun Sm4Ck(i: I64) -> U32 {
@@ -111,18 +126,39 @@ struct Sm4Words {
 	w3: U32
 }
 
+fun Sm4WriteWords(w: Sm4Words, dst: List[U8], dstOff: I64) {
+	PushBeU32ToAt(dst, dstOff, w.w0)
+	PushBeU32ToAt(dst, dstOff + 4, w.w1)
+	PushBeU32ToAt(dst, dstOff + 8, w.w2)
+	PushBeU32ToAt(dst, dstOff + 12, w.w3)
+}
+
+fun Sm4WordsToBytes(w: Sm4Words) -> List[U8] {
+	let out: List[U8] = []
+	PushBeU32(out, w.w0)
+	PushBeU32(out, w.w1)
+	PushBeU32(out, w.w2)
+	PushBeU32(out, w.w3)
+	out
+}
+
+fun PushBeU32ToAt(out: List[U8], off: I64, v: U32) {
+	out.Set(off, (v >> 24 & 0xFF as U32) as U8)
+	out.Set(off + 1, (v >> 16 & 0xFF as U32) as U8)
+	out.Set(off + 2, (v >> 8 & 0xFF as U32) as U8)
+	out.Set(off + 3, (v & 0xFF as U32) as U8)
+}
+
 /// GM/T 0002-2012 SM4 128-bit block cipher with pre-expanded round keys.
 pub struct Sm4Cipher {
 	rk: List[U32]
 	drk: List[U32]
-	sbox: List[U8]
 }
 
 def Sm4Cipher {
 	/// Expands a 16-byte SM4 key into 32 encryption and decryption round keys.
 	pub fun New(key: List[U8]) -> Sm4Cipher ! String {
 		if key.Len() != 16 { return .Err("sm4: key must be 16 bytes") }
-		let sbox = Sm4BuildSbox()
 		var k0 = ReadBeU32(key, 0) ^ 0xA3B1BAC6 as U32
 		var k1 = ReadBeU32(key, 4) ^ 0x56AA3350 as U32
 		var k2 = ReadBeU32(key, 8) ^ 0x677D9197 as U32
@@ -131,7 +167,7 @@ def Sm4Cipher {
 		let rk: List[U32] = []
 		var i: I64 = 0
 		for i < 32 {
-			let t = Sm4LinearLPrime(Sm4Tau(sbox, k1 ^ k2 ^ k3 ^ Sm4Ck(i)))
+			let t = Sm4LinearLPrime(Sm4Tau(k1 ^ k2 ^ k3 ^ Sm4Ck(i)))
 			let r = k0 ^ t
 			rk.Push(r)
 			k0 = k1
@@ -148,7 +184,7 @@ def Sm4Cipher {
 			i -= 1
 		}
 
-		.Ok(Sm4Cipher{ rk: rk; drk: drk; sbox: sbox })
+		.Ok(Sm4Cipher{ rk: rk; drk: drk })
 	}
 
 	fun CryptWords(self, roundKeys: List[U32], inp: Sm4Words) -> Sm4Words {
@@ -158,7 +194,7 @@ def Sm4Cipher {
 		var x3 = inp.w3
 		var i: I64 = 0
 		for i < 32 {
-			let t = x0 ^ Sm4LinearL(Sm4Tau(self.sbox, x1 ^ x2 ^ x3 ^ roundKeys[i]))
+			let t = x0 ^ Sm4TTable(x1 ^ x2 ^ x3 ^ roundKeys[i])
 			x0 = x1
 			x1 = x2
 			x2 = x3
@@ -180,12 +216,7 @@ def Sm4Cipher {
 			w2: ReadBeU32(src, off + 8)
 			w3: ReadBeU32(src, off + 12)
 		})
-		let out: List[U8] = []
-		PushBeU32(out, w.w0)
-		PushBeU32(out, w.w1)
-		PushBeU32(out, w.w2)
-		PushBeU32(out, w.w3)
-		out
+		Sm4WordsToBytes(w)
 	}
 
 	fun DecryptBlockAt(self, src: List[U8], off: I64) -> List[U8] {
@@ -195,12 +226,7 @@ def Sm4Cipher {
 			w2: ReadBeU32(src, off + 8)
 			w3: ReadBeU32(src, off + 12)
 		})
-		let out: List[U8] = []
-		PushBeU32(out, w.w0)
-		PushBeU32(out, w.w1)
-		PushBeU32(out, w.w2)
-		PushBeU32(out, w.w3)
-		out
+		Sm4WordsToBytes(w)
 	}
 
 	/// Encrypts a single 16-byte block.
@@ -215,6 +241,42 @@ def Sm4Cipher {
 	pub fun DecryptBlock(self, block: List[U8]) -> List[U8] ! String {
 		if block.Len() != 16 { return .Err("sm4: block must be 16 bytes") }
 		.Ok(self.DecryptBlockAt(block, 0))
+	}
+
+	/// Encrypts `src[srcOff..srcOff+16]` into `dst[dstOff..dstOff+16]` without intermediate allocation.
+	pub fun EncryptBlockInto(self, dst: List[U8], dstOff: I64, src: List[U8], srcOff: I64) -> Unit ! String {
+		if srcOff < 0 || srcOff + 16 > src.Len() {
+			return .Err("sm4: source block out of bounds")
+		}
+		if dstOff < 0 || dstOff + 16 > dst.Len() {
+			return .Err("sm4: destination block out of bounds")
+		}
+		let w = self.CryptWords(self.rk, Sm4Words{
+			w0: ReadBeU32(src, srcOff)
+			w1: ReadBeU32(src, srcOff + 4)
+			w2: ReadBeU32(src, srcOff + 8)
+			w3: ReadBeU32(src, srcOff + 12)
+		})
+		Sm4WriteWords(w, dst, dstOff)
+		.Ok(.())
+	}
+
+	/// Decrypts `src[srcOff..srcOff+16]` into `dst[dstOff..dstOff+16]` without intermediate allocation.
+	pub fun DecryptBlockInto(self, dst: List[U8], dstOff: I64, src: List[U8], srcOff: I64) -> Unit ! String {
+		if srcOff < 0 || srcOff + 16 > src.Len() {
+			return .Err("sm4: source block out of bounds")
+		}
+		if dstOff < 0 || dstOff + 16 > dst.Len() {
+			return .Err("sm4: destination block out of bounds")
+		}
+		let w = self.CryptWords(self.drk, Sm4Words{
+			w0: ReadBeU32(src, srcOff)
+			w1: ReadBeU32(src, srcOff + 4)
+			w2: ReadBeU32(src, srcOff + 8)
+			w3: ReadBeU32(src, srcOff + 12)
+		})
+		Sm4WriteWords(w, dst, dstOff)
+		.Ok(.())
 	}
 
 	/// Repeatedly encrypts a 16-byte block `rounds` times (useful for GM/T 0002 Monte Carlo vectors).
@@ -233,12 +295,7 @@ def Sm4Cipher {
 			w = self.CryptWords(self.rk, w)
 			r += 1
 		}
-		let out: List[U8] = []
-		PushBeU32(out, w.w0)
-		PushBeU32(out, w.w1)
-		PushBeU32(out, w.w2)
-		PushBeU32(out, w.w3)
-		.Ok(out)
+		.Ok(Sm4WordsToBytes(w))
 	}
 }
 
@@ -297,13 +354,10 @@ pub fun Pkcs7Unpad(data: List[U8], blockSize: I64) -> List[U8] ! String {
 pub fun Sm4EcbEncrypt(key: List[U8], plaintext: List[U8]) -> List[U8] ! String {
 	let cipher = try Sm4Cipher.New(key)
 	let padded = try Pkcs7Pad(plaintext, 16)
-	let out: List[U8] = []
+	let out = ZeroBytes(padded.Len())
 	var off: I64 = 0
 	for off < padded.Len() {
-		let blk = cipher.EncryptBlockAt(padded, off)
-		for b in blk {
-			out.Push(b)
-		}
+		try cipher.EncryptBlockInto(out, off, padded, off)
 		off += 16
 	}
 	.Ok(out)
@@ -315,13 +369,10 @@ pub fun Sm4EcbDecrypt(key: List[U8], ciphertext: List[U8]) -> List[U8] ! String 
 	if ciphertext.Len() == 0 || ciphertext.Len() % 16 != 0 {
 		return .Err("sm4-ecb: ciphertext length must be a positive multiple of 16")
 	}
-	let plainPadded: List[U8] = []
+	let plainPadded = ZeroBytes(ciphertext.Len())
 	var off: I64 = 0
 	for off < ciphertext.Len() {
-		let blk = cipher.DecryptBlockAt(ciphertext, off)
-		for b in blk {
-			plainPadded.Push(b)
-		}
+		try cipher.DecryptBlockInto(plainPadded, off, ciphertext, off)
 		off += 16
 	}
 	Pkcs7Unpad(plainPadded, 16)
@@ -332,24 +383,27 @@ pub fun Sm4CbcEncrypt(key: List[U8], iv: List[U8], plaintext: List[U8]) -> List[
 	if iv.Len() != 16 { return .Err("sm4-cbc: iv must be 16 bytes") }
 	let cipher = try Sm4Cipher.New(key)
 	let padded = try Pkcs7Pad(plaintext, 16)
-	let out: List[U8] = []
-	var prev: List[U8] = []
-	for b in iv {
-		prev.Push(b)
+	let out = ZeroBytes(padded.Len())
+	var prev = ZeroBytes(16)
+	var k: I64 = 0
+	for k < 16 {
+		prev.Set(k, iv[k])
+		k += 1
 	}
+	let xored = ZeroBytes(16)
 	var off: I64 = 0
 	for off < padded.Len() {
-		let xored: List[U8] = []
 		var i: I64 = 0
 		for i < 16 {
-			xored.Push(padded[off + i] ^ prev[i])
+			xored.Set(i, padded[off + i] ^ prev[i])
 			i += 1
 		}
-		let enc = cipher.EncryptBlockAt(xored, 0)
-		for b in enc {
-			out.Push(b)
+		try cipher.EncryptBlockInto(out, off, xored, 0)
+		k = 0
+		for k < 16 {
+			prev.Set(k, out[off + k])
+			k += 1
 		}
-		prev = enc
 		off += 16
 	}
 	.Ok(out)
@@ -362,26 +416,27 @@ pub fun Sm4CbcDecrypt(key: List[U8], iv: List[U8], ciphertext: List[U8]) -> List
 		return .Err("sm4-cbc: ciphertext length must be a positive multiple of 16")
 	}
 	let cipher = try Sm4Cipher.New(key)
-	let plainPadded: List[U8] = []
-	var prev: List[U8] = []
-	for b in iv {
-		prev.Push(b)
+	let plainPadded = ZeroBytes(ciphertext.Len())
+	var prev = ZeroBytes(16)
+	var k: I64 = 0
+	for k < 16 {
+		prev.Set(k, iv[k])
+		k += 1
 	}
+	let dec = ZeroBytes(16)
 	var off: I64 = 0
 	for off < ciphertext.Len() {
-		let dec = cipher.DecryptBlockAt(ciphertext, off)
+		try cipher.DecryptBlockInto(dec, 0, ciphertext, off)
 		var i: I64 = 0
 		for i < 16 {
-			plainPadded.Push(dec[i] ^ prev[i])
+			plainPadded.Set(off + i, dec[i] ^ prev[i])
 			i += 1
 		}
-		let nextPrev: List[U8] = []
-		i = 0
-		for i < 16 {
-			nextPrev.Push(ciphertext[off + i])
-			i += 1
+		k = 0
+		for k < 16 {
+			prev.Set(k, ciphertext[off + k])
+			k += 1
 		}
-		prev = nextPrev
 		off += 16
 	}
 	Pkcs7Unpad(plainPadded, 16)
@@ -401,18 +456,21 @@ fun IncrementBe128(ctr: List[U8]) {
 pub fun Sm4CtrCrypt(key: List[U8], iv: List[U8], data: List[U8]) -> List[U8] ! String {
 	if iv.Len() != 16 { return .Err("sm4-ctr: iv must be 16 bytes") }
 	let cipher = try Sm4Cipher.New(key)
-	let ctr: List[U8] = []
-	for b in iv {
-		ctr.Push(b)
+	let ctr = ZeroBytes(16)
+	var k: I64 = 0
+	for k < 16 {
+		ctr.Set(k, iv[k])
+		k += 1
 	}
-	let out: List[U8] = []
+	let out = ZeroBytes(data.Len())
+	let ks = ZeroBytes(16)
 	var off: I64 = 0
 	for off < data.Len() {
-		let ks = cipher.EncryptBlockAt(ctr, 0)
+		try cipher.EncryptBlockInto(ks, 0, ctr, 0)
 		IncrementBe128(ctr)
 		var i: I64 = 0
 		for i < 16 && off + i < data.Len() {
-			out.Push(data[off + i] ^ ks[i])
+			out.Set(off + i, data[off + i] ^ ks[i])
 			i += 1
 		}
 		off += 16
@@ -449,72 +507,136 @@ fun Gf128ToBytes(v: Gf128) -> List[U8] {
 	out
 }
 
-/// Constant-time multiplication in GF(2^128) with NIST SP 800-38D polynomial x^128+x^7+x^2+x+1.
-fun Gf128Mul(x: Gf128, y: Gf128) -> Gf128 {
-	var zHi: U64 = 0 as U64
-	var zLo: U64 = 0 as U64
-	var vHi = y.hi
-	var vLo = y.lo
-	let redPoly: U64 = 0xE100000000000000 as U64
+// NIST SP 800-38D §6.3: GF(2^128) reduction polynomial R = 0xE1 || 0^120 (x^128 + x^7 + x^2 + x + 1)
+const GCM_REDUCTION_POLY: U64 = 0xE100000000000000 as U64
+const GCM_RED4_BIT0: U64 = 0x1c20000000000000 as U64
+const GCM_RED4_BIT1: U64 = 0x3840000000000000 as U64
+const GCM_RED4_BIT2: U64 = 0x7080000000000000 as U64
+const GCM_RED4_BIT3: U64 = 0xE100000000000000 as U64
 
-	var i: I64 = 0
-	for i < 128 {
-		let bit = if i < 64 { x.hi >> (63 - i) as U64 & 1 as U64 } else { x.lo >> (127 - i) as U64 & 1 as U64 }
-		let mask = 0 as U64 - bit
-		zHi = zHi ^ vHi & mask
-		zLo = zLo ^ vLo & mask
-
-		let lsb = vLo & 1 as U64
-		let rMask = 0 as U64 - lsb
-		vLo = vLo >> 1 | vHi << 63
-		vHi = vHi >> 1 ^ redPoly & rMask
-		i += 1
+fun Gf128Shift1(v: Gf128) -> Gf128 {
+	let lsb = v.lo & 1 as U64
+	let mask = 0 as U64 - lsb
+	Gf128{
+		hi: v.hi >> 1 ^ GCM_REDUCTION_POLY & mask
+		lo: v.lo >> 1 | v.hi << 63
 	}
-	Gf128{ hi: zHi; lo: zLo }
 }
 
-fun GhashUpdateBytes(yIn: Gf128, h: Gf128, data: List[U8]) -> Gf128 {
+fun Gf128Shift4(v: Gf128) -> Gf128 {
+	let lo = v.lo
+	let m0 = 0 as U64 - (lo & 1 as U64)
+	let m1 = 0 as U64 - (lo >> 1 & 1 as U64)
+	let m2 = 0 as U64 - (lo >> 2 & 1 as U64)
+	let m3 = 0 as U64 - (lo >> 3 & 1 as U64)
+	let redHi = GCM_RED4_BIT0 & m0 ^ GCM_RED4_BIT1 & m1 ^ GCM_RED4_BIT2 & m2 ^ GCM_RED4_BIT3 & m3
+	Gf128{ hi: v.hi >> 4 ^ redHi; lo: v.lo >> 4 | v.hi << 60 }
+}
+
+/// 16-entry Shoup 4-bit table for fixed GHASH multiplier `h`.
+struct GfTable {
+	hi: Array[U64, 16]
+	lo: Array[U64, 16]
+}
+
+fun GfTableFromH(h: Gf128) -> GfTable {
+	let s1 = Gf128Shift1(h)
+	let s2 = Gf128Shift1(s1)
+	let s3 = Gf128Shift1(s2)
+	var th: Array[U64, 16] = Array.Zero()
+	var tl: Array[U64, 16] = Array.Zero()
+	var n: I64 = 0
+	for n < 16 {
+		var hi: U64 = 0 as U64
+		var lo: U64 = 0 as U64
+		if n & 8 != 0 {
+			hi = hi ^ h.hi
+			lo = lo ^ h.lo
+		}
+		if n & 4 != 0 {
+			hi = hi ^ s1.hi
+			lo = lo ^ s1.lo
+		}
+		if n & 2 != 0 {
+			hi = hi ^ s2.hi
+			lo = lo ^ s2.lo
+		}
+		if n & 1 != 0 {
+			hi = hi ^ s3.hi
+			lo = lo ^ s3.lo
+		}
+		th.Set(n, hi)
+		tl.Set(n, lo)
+		n += 1
+	}
+	GfTable{ hi: th; lo: tl }
+}
+
+/// Constant-time GF(2^128) multiplication by fixed multiplier using a 4-bit table (32 nibble steps vs 128 bit steps).
+fun Gf128MulTable(x: Gf128, t: GfTable) -> Gf128 {
+	var z = Gf128{ hi: 0 as U64; lo: 0 as U64 }
+	var k: I64 = 31
+	for k >= 0 {
+		z = Gf128Shift4(z)
+		let nib = if k < 16 { x.hi >> (60 - 4 * k) as U64 & 0xF as U64 } else { x.lo >> (124 - 4 * k) as U64 & 0xF as U64 }
+		let idx = nib as I64
+		z.hi = z.hi ^ t.hi[idx]
+		z.lo = z.lo ^ t.lo[idx]
+		k -= 1
+	}
+	z
+}
+
+fun GhashUpdateBytes(yIn: Gf128, t: GfTable, data: List[U8]) -> Gf128 {
 	var y = yIn
 	var off: I64 = 0
 	for off + 16 <= data.Len() {
 		let blk = Gf128FromBytes(data, off)
-		y = Gf128Mul(Gf128{ hi: y.hi ^ blk.hi; lo: y.lo ^ blk.lo }, h)
+		y = Gf128MulTable(Gf128{ hi: y.hi ^ blk.hi; lo: y.lo ^ blk.lo }, t)
 		off += 16
 	}
 	if off < data.Len() {
-		let tail: List[U8] = []
-		var i = off
-		for i < data.Len() {
-			tail.Push(data[i])
+		var hi: U64 = 0 as U64
+		var lo: U64 = 0 as U64
+		var i: I64 = 0
+		for off + i < data.Len() {
+			let b = data[off + i] as U64
+			if i < 8 {
+				hi = hi | b << (56 - i * 8) as U64
+			} else {
+				lo = lo | b << (120 - i * 8) as U64
+			}
 			i += 1
 		}
-		for tail.Len() < 16 {
-			tail.Push(0 as U8)
-		}
-		let blk = Gf128FromBytes(tail, 0)
-		y = Gf128Mul(Gf128{ hi: y.hi ^ blk.hi; lo: y.lo ^ blk.lo }, h)
+		y = Gf128MulTable(Gf128{ hi: y.hi ^ hi; lo: y.lo ^ lo }, t)
 	}
 	y
 }
 
-fun Ghash(h: Gf128, aad: List[U8], ct: List[U8]) -> Gf128 {
+fun GhashTable(t: GfTable, aad: List[U8], ct: List[U8]) -> Gf128 {
 	var y = Gf128{ hi: 0 as U64; lo: 0 as U64 }
-	y = GhashUpdateBytes(y, h, aad)
-	y = GhashUpdateBytes(y, h, ct)
+	y = GhashUpdateBytes(y, t, aad)
+	y = GhashUpdateBytes(y, t, ct)
 	let aadBits = aad.Len() as U64 * 8 as U64
 	let ctBits = ct.Len() as U64 * 8 as U64
-	Gf128Mul(Gf128{ hi: y.hi ^ aadBits; lo: y.lo ^ ctBits }, h)
+	Gf128MulTable(Gf128{ hi: y.hi ^ aadBits; lo: y.lo ^ ctBits }, t)
+}
+
+fun Ghash(h: Gf128, aad: List[U8], ct: List[U8]) -> Gf128 {
+	GhashTable(GfTableFromH(h), aad, ct)
+}
+
+fun GcmInc32InPlace(ctr: List[U8]) {
+	let c = ReadBeU32(ctr, 12) + 1 as U32
+	ctr.Set(12, (c >> 24 & 0xFF as U32) as U8)
+	ctr.Set(13, (c >> 16 & 0xFF as U32) as U8)
+	ctr.Set(14, (c >> 8 & 0xFF as U32) as U8)
+	ctr.Set(15, (c & 0xFF as U32) as U8)
 }
 
 fun GcmInc32(ctr: List[U8]) -> List[U8] {
-	let out: List[U8] = []
-	var i: I64 = 0
-	for i < 12 {
-		out.Push(ctr[i])
-		i += 1
-	}
-	let c = ReadBeU32(ctr, 12) + 1 as U32
-	PushBeU32(out, c)
+	let out = SliceBytes(ctr, 0, 16)
+	GcmInc32InPlace(out)
 	out
 }
 
@@ -534,46 +656,48 @@ fun GcmComputeJ0(h: Gf128, nonce: List[U8]) -> List[U8] {
 	Gf128ToBytes(Ghash(h, emptyAad, nonce))
 }
 
-fun GcmGctr(cipher: Sm4Cipher, icb: List[U8], data: List[U8]) -> List[U8] {
-	let out: List[U8] = []
-	var ctr: List[U8] = []
-	for b in icb {
-		ctr.Push(b)
-	}
+fun GcmGctr(cipher: Sm4Cipher, icb: List[U8], data: List[U8]) -> List[U8] ! String {
+	let out = ZeroBytes(data.Len())
+	let ctr = SliceBytes(icb, 0, 16)
+	let ks = ZeroBytes(16)
 	var off: I64 = 0
 	for off < data.Len() {
-		let ks = cipher.EncryptBlockAt(ctr, 0)
-		ctr = GcmInc32(ctr)
+		try cipher.EncryptBlockInto(ks, 0, ctr, 0)
+		GcmInc32InPlace(ctr)
 		var i: I64 = 0
 		for i < 16 && off + i < data.Len() {
-			out.Push(data[off + i] ^ ks[i])
+			out.Set(off + i, data[off + i] ^ ks[i])
 			i += 1
 		}
 		off += 16
 	}
-	out
+	.Ok(out)
 }
 
 /// Encrypts and authenticates `plaintext` under SM4-GCM (RFC 8998 / NIST SP 800-38D).
-/// Returns `ciphertext || tag` where the authentication tag is 16 bytes.
+/// Any non-empty nonce is supported per SP 800-38D (12-byte nonce is the recommended fast path);
+/// returns `ciphertext || tag` where the authentication tag is fixed at 16 bytes.
 pub fun Sm4GcmSeal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! String {
 	if nonce.Len() == 0 { return .Err("sm4-gcm: nonce must not be empty") }
 	let cipher = try Sm4Cipher.New(key)
-	let zeroBlock: List[U8] = [0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8]
+	let zeroBlock = ZeroBytes(16)
 	let hBytes = cipher.EncryptBlockAt(zeroBlock, 0)
 	let h = Gf128FromBytes(hBytes, 0)
+	let table = GfTableFromH(h)
 	let j0 = GcmComputeJ0(h, nonce)
-	let ct = GcmGctr(cipher, GcmInc32(j0), plaintext)
-	let s = Gf128ToBytes(Ghash(h, aad, ct))
+	let ct = try GcmGctr(cipher, GcmInc32(j0), plaintext)
+	let s = Gf128ToBytes(GhashTable(table, aad, ct))
 	let ej0 = cipher.EncryptBlockAt(j0, 0)
 
-	let out: List[U8] = []
-	for b in ct {
-		out.Push(b)
-	}
+	let out = ZeroBytes(ct.Len() + SM4_GCM_TAG_SIZE)
 	var i: I64 = 0
-	for i < 16 {
-		out.Push(s[i] ^ ej0[i])
+	for i < ct.Len() {
+		out.Set(i, ct[i])
+		i += 1
+	}
+	i = 0
+	for i < SM4_GCM_TAG_SIZE {
+		out.Set(ct.Len() + i, s[i] ^ ej0[i])
 		i += 1
 	}
 	.Ok(out)
@@ -582,33 +706,25 @@ pub fun Sm4GcmSeal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: Lis
 /// Verifies the 16-byte authentication tag in constant time and decrypts SM4-GCM `ciphertextWithTag`.
 pub fun Sm4GcmOpen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! String {
 	if nonce.Len() == 0 { return .Err("sm4-gcm: nonce must not be empty") }
-	if ciphertextWithTag.Len() < 16 {
+	if ciphertextWithTag.Len() < SM4_GCM_TAG_SIZE {
 		return .Err("sm4-gcm: ciphertext shorter than 16-byte authentication tag")
 	}
 	let cipher = try Sm4Cipher.New(key)
-	let zeroBlock: List[U8] = [0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8]
+	let zeroBlock = ZeroBytes(16)
 	let hBytes = cipher.EncryptBlockAt(zeroBlock, 0)
 	let h = Gf128FromBytes(hBytes, 0)
+	let table = GfTableFromH(h)
 	let j0 = GcmComputeJ0(h, nonce)
 
-	let ctLen = ciphertextWithTag.Len() - 16
-	let ct: List[U8] = []
-	var i: I64 = 0
-	for i < ctLen {
-		ct.Push(ciphertextWithTag[i])
-		i += 1
-	}
-	let providedTag: List[U8] = []
-	for i < ciphertextWithTag.Len() {
-		providedTag.Push(ciphertextWithTag[i])
-		i += 1
-	}
+	let ctLen = ciphertextWithTag.Len() - SM4_GCM_TAG_SIZE
+	let ct = SliceBytes(ciphertextWithTag, 0, ctLen)
+	let providedTag = SliceBytes(ciphertextWithTag, ctLen, ciphertextWithTag.Len())
 
-	let s = Gf128ToBytes(Ghash(h, aad, ct))
+	let s = Gf128ToBytes(GhashTable(table, aad, ct))
 	let ej0 = cipher.EncryptBlockAt(j0, 0)
 	let expectedTag: List[U8] = []
-	i = 0
-	for i < 16 {
+	var i: I64 = 0
+	for i < SM4_GCM_TAG_SIZE {
 		expectedTag.Push(s[i] ^ ej0[i])
 		i += 1
 	}
@@ -616,5 +732,5 @@ pub fun Sm4GcmOpen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], 
 	if !ConstantTimeEqual(expectedTag, providedTag) {
 		return .Err("sm4-gcm: authentication tag mismatch")
 	}
-	.Ok(GcmGctr(cipher, GcmInc32(j0), ct))
+	GcmGctr(cipher, GcmInc32(j0), ct)
 }

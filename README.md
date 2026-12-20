@@ -82,6 +82,17 @@ lin test --no-cache
 
 Tests verify official vectors from GM/T 0004-2012 (SM3), GM/T 0002-2012 (SM4 1-round & 1,000,000-round), RFC 8998 Appendix A.1 (SM4-GCM), and GB/T 32918.5-2017 / GM/T 0003.5 (SM2 `ZA`, signing, and encryption).
 
+## Testing & Benchmarks
+
+Run the offline test suite and benchmarks locally:
+
+```sh
+lin fmt --check
+lin check --deny-warnings
+lin test --no-cache
+lin bench
+```
+
 ## License
 
 Apache-2.0 — see `LICENSE`.

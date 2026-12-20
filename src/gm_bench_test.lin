@@ -1,0 +1,96 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+fun GmBenchPayload(n: I64) -> List[U8] {
+	let out: List[U8] = []
+	var i: I64 = 0
+	for i < n {
+		out.Push((i * 29 + 13 & 0xFF) as U8)
+		i += 1
+	}
+	out
+}
+
+@Bench
+fun BenchSm3_1KB(b: ^testing.Bench) {
+	let data = GmBenchPayload(1024)
+	b.SetBytes(1024)
+	b.Iter(() => { b.Keep(Sm3Sum(data)) })
+}
+
+@Bench
+fun BenchSm3_64KB(b: ^testing.Bench) {
+	let data = GmBenchPayload(65536)
+	b.SetBytes(65536)
+	b.Iter(() => { b.Keep(Sm3Sum(data)) })
+}
+
+@Bench
+fun BenchHmacSm3_1KB(b: ^testing.Bench) {
+	let key = GmBenchPayload(32)
+	let msg = GmBenchPayload(1024)
+	b.SetBytes(1024)
+	b.Iter(() => { b.Keep(HmacSm3(key, msg)) })
+}
+
+@Bench
+fun BenchSm4EcbEncrypt_1KB(b: ^testing.Bench) {
+	let key = GmBenchPayload(16)
+	let pt = GmBenchPayload(1024)
+	b.SetBytes(1024)
+	b.Iter(() => { b.Keep(Sm4EcbEncrypt(key, pt)) })
+}
+
+@Bench
+fun BenchSm4GcmSeal_1KB(b: ^testing.Bench) {
+	let key = GmBenchPayload(16)
+	let nonce = GmBenchPayload(12)
+	let pt = GmBenchPayload(1024)
+	let aad = GmBenchPayload(16)
+	b.SetBytes(1024)
+	b.Iter(() => { b.Keep(Sm4GcmSeal(key, nonce, pt, aad)) })
+}
+
+@Bench
+fun BenchSm2ScalarBaseMult(b: ^testing.Bench) {
+	let g = JacFromAffine(Sm2CurveGx(), Sm2CurveGy())
+	let k = U256.FromBeBytes(GmBenchPayload(32)).Ok() ?? U256.One()
+	b.Iter(() => { b.Keep(ScalarMultJac(k, g)) })
+}
+
+@Bench
+fun BenchSm2SignWithK(b: ^testing.Bench) {
+	let dBytes = GmBenchPayload(32)
+	dBytes.Set(0, 0x39 as U8)
+	let priv = match Sm2PrivateKey.FromBytesWithPublicKey(dBytes, Sm2PublicKey{ x: Sm2CurveGx(); y: Sm2CurveGy() }) {
+		.Ok(k) => k
+		.Err(_) => return
+	}
+	let uid = Sm2DefaultUserId()
+	let msg = GmBenchPayload(64)
+	let kBytes = GmBenchPayload(32)
+	kBytes.Set(0, 0x59 as U8)
+	b.Iter(() => { b.Keep(priv.SignWithK(uid, msg, kBytes)) })
+}
+
+@Bench
+fun BenchSm2Verify(b: ^testing.Bench) {
+	// Official GM/T 0003.5 vector
+	let dBytes = GmBenchPayload(32)
+	dBytes.Set(0, 0x39 as U8)
+	let priv = match Sm2PrivateKey.FromBytes(dBytes) {
+		.Ok(k) => k
+		.Err(_) => return
+	}
+	let pubKey = priv.PublicKey()
+	let uid = Sm2DefaultUserId()
+	let msg = GmBenchPayload(64)
+	let kBytes = GmBenchPayload(32)
+	kBytes.Set(0, 0x59 as U8)
+	let sig = match priv.SignWithK(uid, msg, kBytes) {
+		.Ok(s) => s
+		.Err(_) => return
+	}
+	b.Iter(() => { b.Keep(pubKey.Verify(uid, msg, sig)) })
+}
