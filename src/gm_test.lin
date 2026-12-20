@@ -1,0 +1,721 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+fun MustHex(t: ^testing.Test, hex: String) -> List[U8] {
+	match HexToBytes(hex) {
+		.Ok(bs) => bs
+		.Err(e) => {
+			t.Fail(e)
+			let empty: List[U8] = []
+			empty
+		}
+	}
+}
+
+fun RepeatString(s: String, count: I64) -> String {
+	let sb = StringBuilder.New()
+	var i: I64 = 0
+	for i < count {
+		sb.Append(s)
+		i += 1
+	}
+	sb.Build()
+}
+
+fun RepeatByte(b: U8, count: I64) -> List[U8] {
+	let out: List[U8] = []
+	var i: I64 = 0
+	for i < count {
+		out.Push(b)
+		i += 1
+	}
+	out
+}
+
+fun CloneBytes(src: List[U8]) -> List[U8] {
+	let out: List[U8] = []
+	for b in src {
+		out.Push(b)
+	}
+	out
+}
+
+@Test
+fun TestSm3VectorsAndStreaming(t: ^testing.Test) {
+	// GM/T 0004-2012 official vectors + empty input
+	t.Equal(Sm3HexString(""), "1ab21d8355cfa17f8e61194831e81a8f22bec8c728fefb747ed035eb5082aa2b")
+	t.Equal(Sm3HexString("abc"), "66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0")
+	t.Equal(Sm3HexString(RepeatString("abcd", 16)), "debe9ff92275b8a138604889c18e5a4d6fdb70e5387e5765293dcba39c0c5732")
+
+	// Streaming chunking, non-mutating Finalize, and Reset across block boundaries
+	var h = Sm3Hasher.New()
+	h.WriteString("a")
+	h.WriteString("bc")
+	t.Equal(h.FinalizeHex(), "66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0")
+	// Calling Finalize again must not mutate internal state
+	t.Equal(h.FinalizeHex(), "66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0")
+
+	h.Reset()
+	let rep = RepeatString("abcd", 16)
+	let repBytes = StringToBytes(rep)
+	var i: I64 = 0
+	for i < repBytes.Len() {
+		let chunk: List[U8] = []
+		var k: I64 = 0
+		for k < 7 && i + k < repBytes.Len() {
+			chunk.Push(repBytes[i + k])
+			k += 1
+		}
+		h.Write(chunk)
+		i += 7
+	}
+	t.Equal(h.FinalizeHex(), "debe9ff92275b8a138604889c18e5a4d6fdb70e5387e5765293dcba39c0c5732")
+
+	// Padding boundaries: 55, 56, 63, 64, 65, 128 bytes
+	let lengths: List[I64] = [55, 56, 63, 64, 65, 128]
+	for n in lengths {
+		let data = RepeatByte(0x61 as U8, n)
+		let oneshot = Sm3Hex(data)
+		var sh = Sm3Hasher.New()
+		var idx: I64 = 0
+		for idx < n {
+			let b: List[U8] = [data[idx]]
+			sh.Write(b)
+			idx += 1
+		}
+		t.Equal(sh.FinalizeHex(), oneshot)
+	}
+}
+
+@Test
+fun TestSm3HmacPbkdf2HkdfAndConstantTime(t: ^testing.Test) {
+	// ConstantTimeEqual
+	let empty1: List[U8] = []
+	let empty2: List[U8] = []
+	t.Assert(ConstantTimeEqual(empty1, empty2), "empty lists must be equal")
+	let a: List[U8] = [1 as U8, 2 as U8, 3 as U8, 4 as U8]
+	let b: List[U8] = [1 as U8, 2 as U8, 3 as U8, 4 as U8]
+	let c: List[U8] = [1 as U8, 2 as U8, 3 as U8, 5 as U8]
+	let d: List[U8] = [1 as U8, 2 as U8, 3 as U8]
+	t.Assert(ConstantTimeEqual(a, b), "identical lists must be equal")
+	t.Assert(!ConstantTimeEqual(a, c), "differing last byte must fail")
+	t.Assert(!ConstantTimeEqual(a, d), "differing length must fail")
+
+	// HMAC-SM3
+	let key = StringToBytes("key")
+	let msg = StringToBytes("The quick brown fox jumps over the lazy dog")
+	let mac = HmacSm3(key, msg)
+	t.Equal(BytesToHex(mac), "bd4a34077888162b210645b8ebf74b9af357303789357a27c7fc457244ebd398")
+	t.Assert(VerifyHmacSm3(key, msg, mac), "valid HMAC-SM3 must verify")
+	let badMac = CloneBytes(mac)
+	badMac.Set(0, badMac[0] ^ 1 as U8)
+	t.Assert(!VerifyHmacSm3(key, msg, badMac), "tampered HMAC-SM3 must fail")
+
+	// Long key (> 64 bytes) HMAC-SM3
+	let longKey = RepeatByte(0xaa as U8, 80)
+	let longMac = HmacSm3(longKey, msg)
+	t.Assert(VerifyHmacSm3(longKey, msg, longMac), "long-key HMAC-SM3 must verify")
+
+	// PBKDF2-HMAC-SM3
+	let dk = match Pbkdf2Sm3(StringToBytes("password"), StringToBytes("salt"), 1000, 32) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			let empty: List[U8] = []
+			empty
+		}
+	}
+	t.Equal(BytesToHex(dk), "e8b635a41dfe5aaab7cf828cff6f3608e22cac59ba16edd70e000b293d00bc91")
+
+	if let .Ok(_) = Pbkdf2Sm3(StringToBytes("pw"), StringToBytes("salt"), 0, 32) {
+		t.Fail("expected error on zero PBKDF2 iterations")
+	}
+	if let .Ok(_) = Pbkdf2Sm3(StringToBytes("pw"), StringToBytes("salt"), 10, -1) {
+		t.Fail("expected error on negative PBKDF2 dkLen")
+	}
+
+	// HKDF-SM3
+	let ikm = RepeatByte(0x0b as U8, 22)
+	let salt = MustHex(t, "000102030405060708090a0b0c")
+	let info = MustHex(t, "f0f1f2f3f4f5f6f7f8f9")
+	let okm = match HkdfSm3(ikm, salt, info, 42) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			let empty: List[U8] = []
+			empty
+		}
+	}
+	t.Equal(BytesToHex(okm), "c69fe91b7aaee2dd5718d72dcaee0cce93f1b8e41f792da51261b6a517e68b36ed2c595572b01dfa359b")
+
+	// HKDF empty salt & boundary errors
+	let zeroSaltOkm = match HkdfSm3(ikm, empty1, empty1, 32) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			let empty: List[U8] = []
+			empty
+		}
+	}
+	t.Equal(zeroSaltOkm.Len(), 32)
+	if let .Ok(_) = HkdfExpandSm3(RepeatByte(1 as U8, 31), info, 32) {
+		t.Fail("expected error for short PRK")
+	}
+	if let .Ok(_) = HkdfExpandSm3(RepeatByte(1 as U8, 32), info, 255 * 32 + 1) {
+		t.Fail("expected error for excessive HKDF output length")
+	}
+}
+
+@Test
+fun TestSm4BlockAndMillionRoundVectors(t: ^testing.Test) {
+	// Verify algebraic S-box spot entries and 256-entry bijection
+	t.Equal(Sm4SboxByte(0x00 as U8) as I64, 0xD6)
+	t.Equal(Sm4SboxByte(0x01 as U8) as I64, 0x90)
+	t.Equal(Sm4SboxByte(0x02 as U8) as I64, 0xE9)
+	t.Equal(Sm4SboxByte(0x03 as U8) as I64, 0xFE)
+	t.Equal(Sm4SboxByte(0xFF as U8) as I64, 0x48)
+
+	let seen: List[I64] = []
+	var i: I64 = 0
+	for i < 256 {
+		seen.Push(0)
+		i += 1
+	}
+	i = 0
+	for i < 256 {
+		let y = Sm4SboxByte(i as U8) as I64
+		seen.Set(y, seen[y] + 1)
+		i += 1
+	}
+	i = 0
+	for i < 256 {
+		t.Equal(seen[i], 1)
+		i += 1
+	}
+
+	// GM/T 0002-2012 Example 1 (1 round) & Example 2 (1,000,000 rounds)
+	let key = MustHex(t, "0123456789abcdeffedcba9876543210")
+	let pt = MustHex(t, "0123456789abcdeffedcba9876543210")
+	let cipher = match Sm4Cipher.New(key) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+
+	let ct1 = match cipher.EncryptBlock(pt) {
+
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+
+	t.Equal(BytesToHex(ct1), "681edf34d206965e86b3e94f536e4246")
+
+	let dec1 = match cipher.DecryptBlock(ct1) {
+
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+
+	t.Assert(ConstantTimeEqual(dec1, pt), "SM4 decrypt must invert encrypt")
+
+	let ct1m = match cipher.EncryptBlockRepeated(pt, 1000000) {
+
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+
+	t.Equal(BytesToHex(ct1m), "595298c7c6fd271f0402f804c33d3f66")
+
+	// Invalid key/block lengths
+	if let .Ok(_) = Sm4Cipher.New(RepeatByte(0 as U8, 15)) {
+		t.Fail("expected error on 15-byte SM4 key")
+	}
+	if let .Ok(_) = cipher.EncryptBlock(RepeatByte(0 as U8, 15)) {
+		t.Fail("expected error on 15-byte SM4 block")
+	}
+}
+
+@Test
+fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
+	let key = MustHex(t, "0123456789abcdeffedcba9876543210")
+	let iv = MustHex(t, "000102030405060708090a0b0c0d0e0f")
+
+	// ECB & CBC round-trips across padding boundaries (0, 1, 15, 16, 37 bytes)
+	let sizes: List[I64] = [0, 1, 15, 16, 37]
+	for sz in sizes {
+		let pt = RepeatByte(0x42 as U8, sz)
+		let ecbCt = match Sm4EcbEncrypt(key, pt) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+		let ecbPt = match Sm4EcbDecrypt(key, ecbCt) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+		t.Assert(ConstantTimeEqual(ecbPt, pt), "SM4-ECB round-trip failed")
+
+		let cbcCt = match Sm4CbcEncrypt(key, iv, pt) {
+
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+
+		let cbcPt = match Sm4CbcDecrypt(key, iv, cbcCt) {
+
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+
+		t.Assert(ConstantTimeEqual(cbcPt, pt), "SM4-CBC round-trip failed")
+
+		let ctrCt = match Sm4CtrCrypt(key, iv, pt) {
+
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+
+		let ctrPt = match Sm4CtrCrypt(key, iv, ctrCt) {
+
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+
+		t.Assert(ConstantTimeEqual(ctrPt, pt), "SM4-CTR round-trip failed")
+	}
+
+	// Tampered CBC padding must fail PKCS#7 unpad
+	let sampleCbc = match Sm4CbcEncrypt(key, iv, StringToBytes("hello sm4 cbc")) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	let badCbc = CloneBytes(sampleCbc)
+	badCbc.Set(badCbc.Len() - 1, badCbc[badCbc.Len() - 1] ^ 0xFF as U8)
+	if let .Ok(_) = Sm4CbcDecrypt(key, iv, badCbc) {
+		t.Fail("expected PKCS#7 padding error on tampered SM4-CBC block")
+	}
+
+	// RFC 8998 Appendix A.1 SM4-GCM official test vector
+	let gcmKey = MustHex(t, "0123456789abcdeffedcba9876543210")
+	let gcmNonce = MustHex(t, "00001234567800000000abcd")
+	let gcmAad = MustHex(t, "feedfacedeadbeeffeedfacedeadbeefabaddad2")
+	let gcmPt = MustHex(t, "aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbccccccccccccccccddddddddddddddddeeeeeeeeeeeeeeeeffffffffffffffffeeeeeeeeeeeeeeeeaaaaaaaaaaaaaaaa")
+	let expectedCtAndTag = "17f399f08c67d5ee19d0dc9969c4bb7d5fd46fd3756489069157b282bb200735d82710ca5c22f0ccfa7cbf93d496ac15a56834cbcf98c397b4024a2691233b8d83de3541e4c2b58177e065a9bf7b62ec"
+
+	let sealed = match Sm4GcmSeal(gcmKey, gcmNonce, gcmPt, gcmAad) {
+
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+
+	t.Equal(BytesToHex(sealed), expectedCtAndTag)
+
+	let opened = match Sm4GcmOpen(gcmKey, gcmNonce, sealed, gcmAad) {
+
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+
+	t.Assert(ConstantTimeEqual(opened, gcmPt), "SM4-GCM Open must recover RFC 8998 plaintext")
+
+	// Tampering with ciphertext, tag, or AAD must fail SM4-GCM authentication
+	let badCt = CloneBytes(sealed)
+	badCt.Set(0, badCt[0] ^ 1 as U8)
+	if let .Ok(_) = Sm4GcmOpen(gcmKey, gcmNonce, badCt, gcmAad) {
+		t.Fail("expected SM4-GCM tag failure on tampered ciphertext")
+	}
+	let badTag = CloneBytes(sealed)
+	badTag.Set(badTag.Len() - 1, badTag[badTag.Len() - 1] ^ 1 as U8)
+	if let .Ok(_) = Sm4GcmOpen(gcmKey, gcmNonce, badTag, gcmAad) {
+		t.Fail("expected SM4-GCM tag failure on tampered tag")
+	}
+	let badAad = CloneBytes(gcmAad)
+	badAad.Set(0, badAad[0] ^ 1 as U8)
+	if let .Ok(_) = Sm4GcmOpen(gcmKey, gcmNonce, sealed, badAad) {
+		t.Fail("expected SM4-GCM tag failure on tampered AAD")
+	}
+
+	// Non-12-byte nonce (16 bytes) & empty plaintext
+	let longNonce = MustHex(t, "00112233445566778899aabbccddeeff")
+	let emptyBytes: List[U8] = []
+	let sealedEmpty = match Sm4GcmSeal(gcmKey, longNonce, emptyBytes, gcmAad) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Equal(sealedEmpty.Len(), 16)
+	let openedEmpty = match Sm4GcmOpen(gcmKey, longNonce, sealedEmpty, gcmAad) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Equal(openedEmpty.Len(), 0)
+
+	// Empty nonce and short ciphertext (< 16 bytes) must error
+	if let .Ok(_) = Sm4GcmSeal(gcmKey, emptyBytes, gcmPt, gcmAad) {
+		t.Fail("expected SM4-GCM seal error on empty nonce")
+	}
+	if let .Ok(_) = Sm4GcmOpen(gcmKey, gcmNonce, RepeatByte(0 as U8, 15), gcmAad) {
+		t.Fail("expected SM4-GCM open error on short ciphertext")
+	}
+}
+
+@Test
+fun TestSm2CurveAndPointCodecs(t: ^testing.Test) {
+	// Base point G lies on sm2p256v1
+	t.Assert(Sm2IsOnCurve(Sm2CurveGx(), Sm2CurveGy()), "base point G must lie on sm2p256v1")
+
+	// [n]G == infinity
+	let nG = ScalarBaseMultAffine(Sm2CurveN())
+	t.Assert(nG.infinity, "[n]G must equal point at infinity")
+
+	// G + (-G) == infinity
+	let gJac = JacFromAffine(Sm2CurveGx(), Sm2CurveGy())
+	let negG = JacFromAffine(Sm2CurveGx(), FpNeg(Sm2CurveGy()))
+	t.Assert(JacToAffine(JacAdd(gJac, negG)).infinity, "G + (-G) must equal infinity")
+
+	// Compressed & uncompressed round-trip for both G (even y) and [2]G / [3]G
+	let gPub = Sm2PublicKey{ x: Sm2CurveGx(); y: Sm2CurveGy() }
+	let gUncomp = gPub.ToBytes()
+	let gComp = gPub.ToCompressedBytes()
+	t.Equal(gUncomp.Len(), 65)
+	t.Equal(gComp.Len(), 33)
+
+	let decU = match Sm2PublicKey.FromBytes(gUncomp) {
+
+		.Ok(p) => p
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+
+	let decC = match Sm2PublicKey.FromBytes(gComp) {
+
+		.Ok(p) => p
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+
+	t.Assert(decU.x.Eq(gPub.x) && decU.y.Eq(gPub.y), "uncompressed round-trip mismatch")
+	t.Assert(decC.x.Eq(gPub.x) && decC.y.Eq(gPub.y), "compressed round-trip mismatch")
+
+	// Reject off-curve point
+	let badPt = CloneBytes(gUncomp)
+	badPt.Set(64, badPt[64] ^ 1 as U8)
+	if let .Ok(_) = Sm2PublicKey.FromBytes(badPt) {
+		t.Fail("expected rejection of off-curve point")
+	}
+
+	// Reject invalid private key scalars (0 and n-1)
+	if let .Ok(_) = Sm2PrivateKey.FromBytes(RepeatByte(0 as U8, 32)) {
+		t.Fail("expected rejection of zero private key")
+	}
+	let nMinus1 = U256SubRaw(Sm2CurveN(), U256.One()).val
+	if let .Ok(_) = Sm2PrivateKey.FromBytes(nMinus1.ToBeBytes()) {
+		t.Fail("expected rejection of private key == n - 1")
+	}
+}
+
+@Test
+fun TestSm2OfficialVectorsSignAndEncrypt(t: ^testing.Test) {
+	// Official GB/T 32918.5-2017 / GM/T 0003.5 sm2p256v1 test vector
+	let dBytes = MustHex(t, "3945208f7b2144b13f36e38ac6d39f95889393692860b51a42fb81ef4df7c5b8")
+	let priv = match Sm2PrivateKey.FromBytes(dBytes) {
+		.Ok(k) => k
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	let pubKey = priv.PublicKey()
+	t.Equal(BytesToHex(pubKey.x.ToBeBytes()), "09f9df311e5421a150dd7d161e4bc5c672179fad1833fc076bb08ff356f35020")
+	t.Equal(BytesToHex(pubKey.y.ToBeBytes()), "ccea490ce26775a52dc6ea718cc1aa600aed05fbf35e084a6632f6072da9ad13")
+
+	// Compressed round-trip for PA (odd y!)
+	let paComp = pubKey.ToCompressedBytes()
+	t.Equal(paComp[0] as I64, 0x03)
+	let paDec = match Sm2PublicKey.FromBytes(paComp) {
+		.Ok(p) => p
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Assert(paDec.x.Eq(pubKey.x) && paDec.y.Eq(pubKey.y), "odd-y compressed point round-trip failed")
+
+	// ZA with default user ID "1234567812345678"
+	let uid = Sm2DefaultUserId()
+	let za = match ComputeZA(uid, pubKey) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Equal(BytesToHex(za), "b2e14c5c79c6df5b85f4fe7ed8db7a262b9da7e07ccb0ea9f4747b8ccda8a4f3")
+
+	// Deterministic SM2 SignWithK test vector
+	let kBytes = MustHex(t, "59276e27d506861a16680f3ad9c02dccef3cc1fa3cdbe4ce6d54b80deac1bc21")
+	let msg = StringToBytes("message digest")
+	let sig = match priv.SignWithK(uid, msg, kBytes) {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Equal(BytesToHex(sig.r.ToBeBytes()), "f5a03b0648d2c4630eeac513e1bb81a15944da3827d5b74143ac7eaceee720b3")
+	t.Equal(BytesToHex(sig.s.ToBeBytes()), "b1b6aa29df212fd8763182bc0d421ca1bb9038fd1f7f42d4840b69c485bbc1aa")
+	t.Assert(pubKey.Verify(uid, msg, sig), "official SM2 signature must verify")
+
+	// Tampered message / userId / signature must fail Verify
+	t.Assert(!pubKey.Verify(uid, StringToBytes("message digesT"), sig), "tampered message must fail verify")
+	t.Assert(!pubKey.Verify(StringToBytes("other-id"), msg, sig), "wrong user ID must fail verify")
+
+	// Raw 64-byte and ASN.1 DER round-trip (note both r and s have MSB >= 0x80 -> DER prepends 0x00!)
+	let rawSig = sig.ToRawBytes()
+	t.Equal(rawSig.Len(), 64)
+	let fromRaw = match Sm2Signature.FromRawBytes(rawSig) {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Assert(fromRaw.r.Eq(sig.r) && fromRaw.s.Eq(sig.s), "raw signature round-trip failed")
+
+	let derSig = sig.ToDerBytes()
+	let fromDer = match Sm2Signature.FromDerBytes(derSig) {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Assert(fromDer.r.Eq(sig.r) && fromDer.s.Eq(sig.s), "DER signature round-trip failed")
+	t.Assert(pubKey.Verify(uid, msg, fromDer), "DER-decoded signature must verify")
+
+	// Malformed DER rejection (trailing byte)
+	let badDer = CloneBytes(derSig)
+	badDer.Push(0 as U8)
+	if let .Ok(_) = Sm2Signature.FromDerBytes(badDer) {
+		t.Fail("expected rejection of DER signature with trailing bytes")
+	}
+
+	// Official GB/T 32918.5-2017 SM2 EncryptWithK test vector (C1C3C2 & C1C2C3)
+	let pt = StringToBytes("encryption standard")
+	let expectedC1 = "0404ebfc718e8d1798620432268e77feb6415e2ede0e073c0f4f640ecd2e149a73e858f9d81e5430a57b36daab8f950a3c64e6ee6a63094d99283aff767e124df0"
+	let expectedC3 = "59983c18f809e262923c53aec295d30383b54e39d609d160afcb1908d0bd8766"
+	let expectedC2 = "21886ca989ca9c7d58087307ca93092d651efa"
+
+	let ctStd = match pubKey.EncryptWithK(pt, kBytes, .C1C3C2) {
+
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+
+	t.Equal(BytesToHex(ctStd), expectedC1 + expectedC3 + expectedC2)
+
+	let decStd = match priv.Decrypt(ctStd, .C1C3C2) {
+
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+
+	t.Equal(BytesToString(decStd), "encryption standard")
+
+	let ctLegacy = match pubKey.EncryptWithK(pt, kBytes, .C1C2C3) {
+
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+
+	t.Equal(BytesToHex(ctLegacy), expectedC1 + expectedC2 + expectedC3)
+
+	let decLegacy = match priv.Decrypt(ctLegacy, .C1C2C3) {
+
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+
+	t.Equal(BytesToString(decLegacy), "encryption standard")
+
+	// Tampered C3 or C2 must fail decryption
+	let badC3 = CloneBytes(ctStd)
+	badC3.Set(65, badC3[65] ^ 1 as U8)
+	if let .Ok(_) = priv.Decrypt(badC3, .C1C3C2) {
+		t.Fail("expected SM2 decrypt failure on tampered C3")
+	}
+	let badC2 = CloneBytes(ctStd)
+	badC2.Set(badC2.Len() - 1, badC2[badC2.Len() - 1] ^ 1 as U8)
+	if let .Ok(_) = priv.Decrypt(badC2, .C1C3C2) {
+		t.Fail("expected SM2 decrypt failure on tampered C2")
+	}
+
+	// Decrypt with compressed 33-byte C1 point
+	let c1Bytes: List[U8] = []
+	var ci: I64 = 0
+	for ci < 65 {
+		c1Bytes.Push(ctStd[ci])
+		ci += 1
+	}
+	let c1Pt = match Sm2PublicKey.FromBytes(c1Bytes) {
+		.Ok(p) => p
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	let ctCompressedC1 = c1Pt.ToCompressedBytes()
+	ci = 65
+	for ci < ctStd.Len() {
+		ctCompressedC1.Push(ctStd[ci])
+		ci += 1
+	}
+	let decCompC1 = match priv.Decrypt(ctCompressedC1, .C1C3C2) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Equal(BytesToString(decCompC1), "encryption standard")
+
+	// Reject malformed DER (negative integer & non-minimal leading zero)
+	let negDer = MustHex(t, "3006020180020101")
+	if let .Ok(_) = Sm2Signature.FromDerBytes(negDer) {
+		t.Fail("expected rejection of negative DER integer")
+	}
+	let nonMinDer = MustHex(t, "300702020001020101")
+	if let .Ok(_) = Sm2Signature.FromDerBytes(nonMinDer) {
+		t.Fail("expected rejection of non-minimal DER integer")
+	}
+
+	// Reject tampered signature s component
+	let badSig = Sm2Signature{ r: sig.r; s: FnAdd(sig.s, U256.One()) }
+	t.Assert(!pubKey.Verify(uid, msg, badSig), "tampered signature s must fail verify")
+}
+
+@Test
+fun TestSm2RandomizedKeyGenSignAndEncrypt(t: ^testing.Test) {
+	let priv = match Sm2PrivateKey.GenerateKey() {
+		.Ok(k) => k
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	let pubKey = priv.PublicKey()
+	t.Assert(pubKey.IsValid(), "generated SM2 public key must be on curve")
+
+	let uid = Sm2DefaultUserId()
+	let msg = StringToBytes("Lin pure SM2 randomized sign & encrypt round-trip message spanning > 64 bytes for multi-block SM2 KDF!")
+
+	let sig = match priv.Sign(uid, msg) {
+
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+
+	t.Assert(pubKey.Verify(uid, msg, sig), "randomized SM2 signature must verify")
+
+	let ctStd = match pubKey.Encrypt(msg, .C1C3C2) {
+
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+
+	let decStd = match priv.Decrypt(ctStd, .C1C3C2) {
+
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+
+	t.Assert(ConstantTimeEqual(decStd, msg), "randomized SM2 C1C3C2 round-trip failed")
+
+	let ctLeg = match pubKey.Encrypt(msg, .C1C2C3) {
+
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+
+	let decLeg = match priv.Decrypt(ctLeg, .C1C2C3) {
+
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+
+	t.Assert(ConstantTimeEqual(decLeg, msg), "randomized SM2 C1C2C3 round-trip failed")
+}

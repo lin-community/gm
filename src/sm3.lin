@@ -1,0 +1,459 @@
+//! Pure-Lin Chinese national cryptography suite (SM3, SM4, SM2).
+//!
+//! This file implements GM/T 0004-2012 SM3 cryptographic hash, streaming `Sm3Hasher`,
+//! HMAC-SM3 (RFC 2104), PBKDF2-HMAC-SM3 (RFC 8018), HKDF-SM3 (RFC 5869),
+//! constant-time byte comparison, and byte/hex conversion utilities.
+
+/// Converts the raw bytes of `s` into a `List[U8]`.
+pub fun StringToBytes(s: String) -> List[U8] {
+	let out: List[U8] = []
+	var i: I64 = 0
+	for i < s.Len() {
+		out.Push(s.ByteAt(i))
+		i += 1
+	}
+	out
+}
+
+/// Builds a `String` from raw `bytes`.
+pub fun BytesToString(bytes: List[U8]) -> String {
+	let sb = StringBuilder.New()
+	for b in bytes {
+		sb.AppendByte(b)
+	}
+	sb.Build()
+}
+
+/// Encodes `bytes` as a lowercase hexadecimal string.
+pub fun BytesToHex(bytes: List[U8]) -> String {
+	let hex = "0123456789abcdef"
+	let sb = StringBuilder.New()
+	for b in bytes {
+		let v = b as I64
+		sb.AppendByte(hex.ByteAt(v >> 4 & 15))
+		sb.AppendByte(hex.ByteAt(v & 15))
+	}
+	sb.Build()
+}
+
+fun HexDigitValue(b: U8) -> I64 {
+	if b >= b'0' && b <= b'9' { return (b - b'0') as I64 }
+	if b >= b'a' && b <= b'f' { return (b - b'a') as I64 + 10 }
+	if b >= b'A' && b <= b'F' { return (b - b'A') as I64 + 10 }
+	-1
+}
+
+/// Decodes an even-length hexadecimal string (upper or lower case) into raw bytes.
+pub fun HexToBytes(hex: String) -> List[U8] ! String {
+	if hex.Len() % 2 != 0 { return .Err("gm: odd-length hex string") }
+	let out: List[U8] = []
+	var i: I64 = 0
+	for i < hex.Len() {
+		let hi = HexDigitValue(hex.ByteAt(i))
+		let lo = HexDigitValue(hex.ByteAt(i + 1))
+		if hi < 0 || lo < 0 { return .Err("gm: invalid hex character") }
+		out.Push((hi << 4 | lo) as U8)
+		i += 2
+	}
+	.Ok(out)
+}
+
+/// Compares two byte lists in constant time with respect to their contents.
+pub fun ConstantTimeEqual(a: List[U8], b: List[U8]) -> Bool {
+	if a.Len() != b.Len() { return false }
+	var diff: U8 = 0 as U8
+	var i: I64 = 0
+	for i < a.Len() {
+		diff = diff | a[i] ^ b[i]
+		i += 1
+	}
+	diff == 0 as U8
+}
+
+fun ReadBeU32(buf: List[U8], off: I64) -> U32 {
+	let b0 = buf[off] as U32
+	let b1 = buf[off + 1] as U32
+	let b2 = buf[off + 2] as U32
+	let b3 = buf[off + 3] as U32
+	b0 << 24 | b1 << 16 | b2 << 8 | b3
+}
+
+fun PushBeU32(out: List[U8], v: U32) {
+	out.Push((v >> 24 & 255 as U32) as U8)
+	out.Push((v >> 16 & 255 as U32) as U8)
+	out.Push((v >> 8 & 255 as U32) as U8)
+	out.Push((v & 255 as U32) as U8)
+}
+
+fun Sm3Rotl32(x: U32, n: I64) -> U32 {
+	let s = (n & 31) as U32
+	if s == 0 as U32 { return x }
+	x << s | x >> 32 as U32 - s
+}
+
+fun Sm3P0(x: U32) -> U32 {
+	x ^ Sm3Rotl32(x, 9) ^ Sm3Rotl32(x, 17)
+}
+
+fun Sm3P1(x: U32) -> U32 {
+	x ^ Sm3Rotl32(x, 15) ^ Sm3Rotl32(x, 23)
+}
+
+/// Streaming GM/T 0004-2012 SM3 cryptographic hash state.
+pub struct Sm3Hasher {
+	v0: U32
+	v1: U32
+	v2: U32
+	v3: U32
+	v4: U32
+	v5: U32
+	v6: U32
+	v7: U32
+	buf: List[U8]
+	totalBytes: U64
+}
+
+def Sm3Hasher {
+	/// Creates a fresh SM3 streaming hasher initialized with the GM/T 0004-2012 IV.
+	pub fun New() -> Sm3Hasher {
+		let emptyBuf: List[U8] = []
+		Sm3Hasher{
+			v0: 0x7380166F as U32
+			v1: 0x4914B2B9 as U32
+			v2: 0x172442D7 as U32
+			v3: 0xDA8A0600 as U32
+			v4: 0xA96F30BC as U32
+			v5: 0x163138AA as U32
+			v6: 0xE38DEE4D as U32
+			v7: 0xB0FB0E4E as U32
+			buf: emptyBuf
+			totalBytes: 0 as U64
+		}
+	}
+
+	/// Resets this hasher back to its initial state so it can be reused.
+
+	pub fun Reset(var self) {
+		self.v0 = 0x7380166F as U32
+		self.v1 = 0x4914B2B9 as U32
+		self.v2 = 0x172442D7 as U32
+		self.v3 = 0xDA8A0600 as U32
+		self.v4 = 0xA96F30BC as U32
+		self.v5 = 0x163138AA as U32
+		self.v6 = 0xE38DEE4D as U32
+		self.v7 = 0xB0FB0E4E as U32
+		let emptyBuf: List[U8] = []
+		self.buf = emptyBuf
+		self.totalBytes = 0 as U64
+	}
+
+	fun CompressBlock(var self, block: List[U8], off: I64) {
+		let w: List[U32] = []
+		var j: I64 = 0
+		for j < 16 {
+			w.Push(ReadBeU32(block, off + j * 4))
+			j += 1
+		}
+		for j < 68 {
+			let x = w[j - 16] ^ w[j - 9] ^ Sm3Rotl32(w[j - 3], 15)
+			w.Push(Sm3P1(x) ^ Sm3Rotl32(w[j - 13], 7) ^ w[j - 6])
+			j += 1
+		}
+
+		var a = self.v0
+		var b = self.v1
+		var c = self.v2
+		var d = self.v3
+		var e = self.v4
+		var f = self.v5
+		var g = self.v6
+		var h = self.v7
+
+		j = 0
+		for j < 64 {
+			let tj = if j < 16 { 0x79CC4519 as U32 } else { 0x7A879D8A as U32 }
+			let a12 = Sm3Rotl32(a, 12)
+			let ss1 = Sm3Rotl32(a12 + e + Sm3Rotl32(tj, j), 7)
+			let ss2 = ss1 ^ a12
+			let ff = if j < 16 { a ^ b ^ c } else { a & b | a & c | b & c }
+			let gg = if j < 16 { e ^ f ^ g } else { e & f | (e ^ 0xFFFFFFFF as U32) & g }
+			let wp = w[j] ^ w[j + 4]
+			let tt1 = ff + d + ss2 + wp
+			let tt2 = gg + h + ss1 + w[j]
+			d = c
+			c = Sm3Rotl32(b, 9)
+			b = a
+			a = tt1
+			h = g
+			g = Sm3Rotl32(f, 19)
+			f = e
+			e = Sm3P0(tt2)
+			j += 1
+		}
+
+		self.v0 = self.v0 ^ a
+		self.v1 = self.v1 ^ b
+		self.v2 = self.v2 ^ c
+		self.v3 = self.v3 ^ d
+		self.v4 = self.v4 ^ e
+		self.v5 = self.v5 ^ f
+		self.v6 = self.v6 ^ g
+		self.v7 = self.v7 ^ h
+	}
+
+	/// Feeds raw bytes into the SM3 hash state.
+
+	pub fun Write(var self, data: List[U8]) {
+		let n = data.Len()
+		if n == 0 { return }
+		self.totalBytes = self.totalBytes + n as U64
+
+		var pos: I64 = 0
+		if self.buf.Len() > 0 {
+			for pos < n && self.buf.Len() < 64 {
+				self.buf.Push(data[pos])
+				pos += 1
+			}
+			if self.buf.Len() == 64 {
+				self.CompressBlock(self.buf, 0)
+				let emptyBuf: List[U8] = []
+				self.buf = emptyBuf
+			}
+		}
+
+		for pos + 64 <= n {
+			self.CompressBlock(data, pos)
+			pos += 64
+		}
+
+		for pos < n {
+			self.buf.Push(data[pos])
+			pos += 1
+		}
+	}
+
+	/// Feeds UTF-8 string bytes into the SM3 hash state.
+
+	pub fun WriteString(var self, s: String) {
+		self.Write(StringToBytes(s))
+	}
+
+	/// Computes and returns the 32-byte SM3 digest without mutating `self`.
+
+	pub fun Finalize(self) -> List[U8] {
+		let pad: List[U8] = []
+		for b in self.buf {
+			pad.Push(b)
+		}
+		pad.Push(0x80 as U8)
+		for pad.Len() % 64 != 56 {
+			pad.Push(0 as U8)
+		}
+		let bitLen = self.totalBytes * 8 as U64
+		var sh: I64 = 56
+		for sh >= 0 {
+			pad.Push((bitLen >> sh as U64 & 255 as U64) as U8)
+			sh -= 8
+		}
+
+		let emptyBuf: List[U8] = []
+		var tmp = Sm3Hasher{
+			v0: self.v0
+			v1: self.v1
+			v2: self.v2
+			v3: self.v3
+			v4: self.v4
+			v5: self.v5
+			v6: self.v6
+			v7: self.v7
+			buf: emptyBuf
+			totalBytes: self.totalBytes
+		}
+		var off: I64 = 0
+		for off < pad.Len() {
+			tmp.CompressBlock(pad, off)
+			off += 64
+		}
+
+		let out: List[U8] = []
+		PushBeU32(out, tmp.v0)
+		PushBeU32(out, tmp.v1)
+		PushBeU32(out, tmp.v2)
+		PushBeU32(out, tmp.v3)
+		PushBeU32(out, tmp.v4)
+		PushBeU32(out, tmp.v5)
+		PushBeU32(out, tmp.v6)
+		PushBeU32(out, tmp.v7)
+		out
+	}
+
+	/// Computes and returns the 64-character lowercase hex SM3 digest without mutating `self`.
+
+	pub fun FinalizeHex(self) -> String {
+		BytesToHex(self.Finalize())
+	}
+}
+
+/// Computes the GM/T 0004-2012 SM3 digest of `data` as 32 raw bytes.
+pub fun Sm3Sum(data: List[U8]) -> List[U8] {
+	var h = Sm3Hasher.New()
+	h.Write(data)
+	h.Finalize()
+}
+
+/// Computes the SM3 digest of string `s` as 32 raw bytes.
+pub fun Sm3SumString(s: String) -> List[U8] {
+	Sm3Sum(StringToBytes(s))
+}
+
+/// Computes the SM3 digest of `data` as a 64-character lowercase hex string.
+pub fun Sm3Hex(data: List[U8]) -> String {
+	BytesToHex(Sm3Sum(data))
+}
+
+/// Computes the SM3 digest of string `s` as a 64-character lowercase hex string.
+pub fun Sm3HexString(s: String) -> String {
+	BytesToHex(Sm3SumString(s))
+}
+
+/// Computes the RFC 2104 HMAC-SM3 authentication tag (32 bytes).
+pub fun HmacSm3(key: List[U8], msg: List[U8]) -> List[U8] {
+	var kPrime: List[U8] = []
+	if key.Len() > 64 {
+		kPrime = Sm3Sum(key)
+	} else {
+		for b in key {
+			kPrime.Push(b)
+		}
+	}
+	for kPrime.Len() < 64 {
+		kPrime.Push(0 as U8)
+	}
+
+	let ipad: List[U8] = []
+	let opad: List[U8] = []
+	var i: I64 = 0
+	for i < 64 {
+		ipad.Push(kPrime[i] ^ 0x36 as U8)
+		opad.Push(kPrime[i] ^ 0x5C as U8)
+		i += 1
+	}
+
+	var inner = Sm3Hasher.New()
+	inner.Write(ipad)
+	inner.Write(msg)
+	let innerDigest = inner.Finalize()
+
+	var outer = Sm3Hasher.New()
+	outer.Write(opad)
+	outer.Write(innerDigest)
+	outer.Finalize()
+}
+
+/// Computes the RFC 2104 HMAC-SM3 tag as a 64-character lowercase hex string.
+pub fun HmacSm3Hex(key: List[U8], msg: List[U8]) -> String {
+	BytesToHex(HmacSm3(key, msg))
+}
+
+/// Verifies an HMAC-SM3 tag in constant time.
+pub fun VerifyHmacSm3(key: List[U8], msg: List[U8], expectedTag: List[U8]) -> Bool {
+	ConstantTimeEqual(HmacSm3(key, msg), expectedTag)
+}
+
+/// Derives `dkLen` bytes via RFC 8018 PBKDF2-HMAC-SM3.
+pub fun Pbkdf2Sm3(password: List[U8], salt: List[U8], iterations: I64, dkLen: I64) -> List[U8] ! String {
+	if iterations <= 0 { return .Err("pbkdf2-sm3: iterations must be positive") }
+	if dkLen < 0 { return .Err("pbkdf2-sm3: dkLen must be non-negative") }
+	let out: List[U8] = []
+	if dkLen == 0 { return .Ok(out) }
+
+	let blockCount = (dkLen + 31) / 32
+	if blockCount > 0x7FFFFFFF { return .Err("pbkdf2-sm3: derived key too long") }
+
+	var blockIdx: I64 = 1
+	for blockIdx <= blockCount {
+		let saltBlock: List[U8] = []
+		for b in salt {
+			saltBlock.Push(b)
+		}
+		PushBeU32(saltBlock, blockIdx as U32)
+
+		var u = HmacSm3(password, saltBlock)
+		let acc: List[U8] = []
+		for b in u {
+			acc.Push(b)
+		}
+
+		var iter: I64 = 1
+		for iter < iterations {
+			u = HmacSm3(password, u)
+			var j: I64 = 0
+			for j < 32 {
+				acc.Set(j, acc[j] ^ u[j])
+				j += 1
+			}
+			iter += 1
+		}
+
+		for b in acc {
+			if out.Len() < dkLen {
+				out.Push(b)
+			}
+		}
+		blockIdx += 1
+	}
+	.Ok(out)
+}
+
+/// RFC 5869 HKDF-Extract using HMAC-SM3 (empty `salt` defaults to 32 zero bytes).
+pub fun HkdfExtractSm3(salt: List[U8], ikm: List[U8]) -> List[U8] {
+	if salt.Len() == 0 {
+		let zeroSalt: List[U8] = []
+		var i: I64 = 0
+		for i < 32 {
+			zeroSalt.Push(0 as U8)
+			i += 1
+		}
+		return HmacSm3(zeroSalt, ikm)
+	}
+	HmacSm3(salt, ikm)
+}
+
+/// RFC 5869 HKDF-Expand using HMAC-SM3 (`prk.Len() >= 32`, `0 <= length <= 8160`).
+pub fun HkdfExpandSm3(prk: List[U8], info: List[U8], length: I64) -> List[U8] ! String {
+	if prk.Len() < 32 {
+		return .Err("hkdf-sm3: pseudorandom key shorter than 32 bytes")
+	}
+	if length < 0 { return .Err("hkdf-sm3: negative output length") }
+	if length > 255 * 32 { return .Err("hkdf-sm3: output length exceeds 255 * 32") }
+	let okm: List[U8] = []
+	if length == 0 { return .Ok(okm) }
+
+	let n = (length + 31) / 32
+	var prev: List[U8] = []
+	var counter: I64 = 1
+	for counter <= n {
+		let input: List[U8] = []
+		for b in prev {
+			input.Push(b)
+		}
+		for b in info {
+			input.Push(b)
+		}
+		input.Push(counter as U8)
+		prev = HmacSm3(prk, input)
+		for b in prev {
+			if okm.Len() < length {
+				okm.Push(b)
+			}
+		}
+		counter += 1
+	}
+	.Ok(okm)
+}
+
+/// Derives `length` bytes of output keying material via RFC 5869 HKDF-SM3.
+pub fun HkdfSm3(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -> List[U8] ! String {
+	let prk = HkdfExtractSm3(salt, ikm)
+	HkdfExpandSm3(prk, info, length)
+}

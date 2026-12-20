@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lin
+        run: |
+          curl -fsSL https://linlang-dev.github.io/lin/install.sh | sh
+          echo "$HOME/.lin/bin" >> "$GITHUB_PATH"
+      - name: Check formatting
+        run: lin fmt --check
+      - name: Type-check
+        run: lin check --deny-warnings
+      - name: Run tests
+        run: lin test --no-cache

@@ -1,0 +1,620 @@
+//! GM/T 0002-2012 SM4 block cipher, ECB/CBC/CTR modes, PKCS#7 padding,
+//! and RFC 8998 / NIST SP 800-38D SM4-GCM authenticated encryption (AEAD).
+
+fun Sm4GfMul(aIn: U8, bIn: U8) -> U8 {
+	var a = aIn as U32
+	var b = bIn as U32
+	var res: U32 = 0 as U32
+	var i: I64 = 0
+	for i < 8 {
+		if b & 1 as U32 != 0 as U32 {
+			res = res ^ a
+		}
+		let hi = a & 0x80 as U32
+		a = a << 1 & 0xFF as U32
+		if hi != 0 as U32 {
+			a = a ^ 0xF5 as U32
+		}
+		b = b >> 1
+		i += 1
+	}
+	res as U8
+}
+
+fun Sm4GfInv(a: U8) -> U8 {
+	if a == 0 as U8 { return 0 as U8 }
+	var res: U8 = 1 as U8
+	var base = a
+	var e: I64 = 254
+	for e > 0 {
+		if e & 1 != 0 {
+			res = Sm4GfMul(res, base)
+		}
+		base = Sm4GfMul(base, base)
+		e = e >> 1
+	}
+	res
+}
+
+fun Sm4ByteParity(vIn: U32) -> U32 {
+	var v = vIn
+	v = v ^ v >> 4
+	v = v ^ v >> 2
+	v = v ^ v >> 1
+	v & 1 as U32
+}
+
+fun Sm4Affine(x: U8) -> U8 {
+	let xv = x as U32
+	let mask0: U32 = 0xD3 as U32
+	var out: U32 = 0 as U32
+	var i: I64 = 0
+	for i < 8 {
+		let sh = i as U32
+		let row = if i == 0 { mask0 } else { (mask0 >> sh | mask0 << 8 as U32 - sh) & 0xFF as U32 }
+		let bit = Sm4ByteParity(row & xv)
+		out = out << 1 | bit
+		i += 1
+	}
+	(out ^ 0xD3 as U32) as U8
+}
+
+/// Computes an entry of the GM/T 0002-2012 SM4 S-box algebraically over GF(2^8).
+pub fun Sm4SboxByte(x: U8) -> U8 {
+	Sm4Affine(Sm4GfInv(Sm4Affine(x)))
+}
+
+fun Sm4BuildSbox() -> List[U8] {
+	let table: List[U8] = []
+	var i: I64 = 0
+	for i < 256 {
+		table.Push(Sm4SboxByte(i as U8))
+		i += 1
+	}
+	table
+}
+
+fun Sm4Rotl32(x: U32, n: I64) -> U32 {
+	let s = (n & 31) as U32
+	if s == 0 as U32 { return x }
+	x << s | x >> 32 as U32 - s
+}
+
+fun Sm4Tau(sbox: List[U8], a: U32) -> U32 {
+	let b0 = sbox[(a >> 24 & 0xFF as U32) as I64] as U32
+	let b1 = sbox[(a >> 16 & 0xFF as U32) as I64] as U32
+	let b2 = sbox[(a >> 8 & 0xFF as U32) as I64] as U32
+	let b3 = sbox[(a & 0xFF as U32) as I64] as U32
+	b0 << 24 | b1 << 16 | b2 << 8 | b3
+}
+
+fun Sm4LinearL(b: U32) -> U32 {
+	b ^ Sm4Rotl32(b, 2) ^ Sm4Rotl32(b, 10) ^ Sm4Rotl32(b, 18) ^ Sm4Rotl32(b, 24)
+}
+
+fun Sm4LinearLPrime(b: U32) -> U32 {
+	b ^ Sm4Rotl32(b, 13) ^ Sm4Rotl32(b, 23)
+}
+
+fun Sm4Ck(i: I64) -> U32 {
+	let c0 = ((4 * i + 0) * 7 & 0xFF) as U32
+	let c1 = ((4 * i + 1) * 7 & 0xFF) as U32
+	let c2 = ((4 * i + 2) * 7 & 0xFF) as U32
+	let c3 = ((4 * i + 3) * 7 & 0xFF) as U32
+	c0 << 24 | c1 << 16 | c2 << 8 | c3
+}
+
+struct Sm4Words {
+	w0: U32
+	w1: U32
+	w2: U32
+	w3: U32
+}
+
+/// GM/T 0002-2012 SM4 128-bit block cipher with pre-expanded round keys.
+pub struct Sm4Cipher {
+	rk: List[U32]
+	drk: List[U32]
+	sbox: List[U8]
+}
+
+def Sm4Cipher {
+	/// Expands a 16-byte SM4 key into 32 encryption and decryption round keys.
+	pub fun New(key: List[U8]) -> Sm4Cipher ! String {
+		if key.Len() != 16 { return .Err("sm4: key must be 16 bytes") }
+		let sbox = Sm4BuildSbox()
+		var k0 = ReadBeU32(key, 0) ^ 0xA3B1BAC6 as U32
+		var k1 = ReadBeU32(key, 4) ^ 0x56AA3350 as U32
+		var k2 = ReadBeU32(key, 8) ^ 0x677D9197 as U32
+		var k3 = ReadBeU32(key, 12) ^ 0xB27022DC as U32
+
+		let rk: List[U32] = []
+		var i: I64 = 0
+		for i < 32 {
+			let t = Sm4LinearLPrime(Sm4Tau(sbox, k1 ^ k2 ^ k3 ^ Sm4Ck(i)))
+			let r = k0 ^ t
+			rk.Push(r)
+			k0 = k1
+			k1 = k2
+			k2 = k3
+			k3 = r
+			i += 1
+		}
+
+		let drk: List[U32] = []
+		i = 31
+		for i >= 0 {
+			drk.Push(rk[i])
+			i -= 1
+		}
+
+		.Ok(Sm4Cipher{ rk: rk; drk: drk; sbox: sbox })
+	}
+
+	fun CryptWords(self, roundKeys: List[U32], inp: Sm4Words) -> Sm4Words {
+		var x0 = inp.w0
+		var x1 = inp.w1
+		var x2 = inp.w2
+		var x3 = inp.w3
+		var i: I64 = 0
+		for i < 32 {
+			let t = x0 ^ Sm4LinearL(Sm4Tau(self.sbox, x1 ^ x2 ^ x3 ^ roundKeys[i]))
+			x0 = x1
+			x1 = x2
+			x2 = x3
+			x3 = t
+			i += 1
+		}
+		Sm4Words{
+			w0: x3
+			w1: x2
+			w2: x1
+			w3: x0
+		}
+	}
+
+	fun EncryptBlockAt(self, src: List[U8], off: I64) -> List[U8] {
+		let w = self.CryptWords(self.rk, Sm4Words{
+			w0: ReadBeU32(src, off)
+			w1: ReadBeU32(src, off + 4)
+			w2: ReadBeU32(src, off + 8)
+			w3: ReadBeU32(src, off + 12)
+		})
+		let out: List[U8] = []
+		PushBeU32(out, w.w0)
+		PushBeU32(out, w.w1)
+		PushBeU32(out, w.w2)
+		PushBeU32(out, w.w3)
+		out
+	}
+
+	fun DecryptBlockAt(self, src: List[U8], off: I64) -> List[U8] {
+		let w = self.CryptWords(self.drk, Sm4Words{
+			w0: ReadBeU32(src, off)
+			w1: ReadBeU32(src, off + 4)
+			w2: ReadBeU32(src, off + 8)
+			w3: ReadBeU32(src, off + 12)
+		})
+		let out: List[U8] = []
+		PushBeU32(out, w.w0)
+		PushBeU32(out, w.w1)
+		PushBeU32(out, w.w2)
+		PushBeU32(out, w.w3)
+		out
+	}
+
+	/// Encrypts a single 16-byte block.
+
+	pub fun EncryptBlock(self, block: List[U8]) -> List[U8] ! String {
+		if block.Len() != 16 { return .Err("sm4: block must be 16 bytes") }
+		.Ok(self.EncryptBlockAt(block, 0))
+	}
+
+	/// Decrypts a single 16-byte block.
+
+	pub fun DecryptBlock(self, block: List[U8]) -> List[U8] ! String {
+		if block.Len() != 16 { return .Err("sm4: block must be 16 bytes") }
+		.Ok(self.DecryptBlockAt(block, 0))
+	}
+
+	/// Repeatedly encrypts a 16-byte block `rounds` times (useful for GM/T 0002 Monte Carlo vectors).
+
+	pub fun EncryptBlockRepeated(self, block: List[U8], rounds: I64) -> List[U8] ! String {
+		if block.Len() != 16 { return .Err("sm4: block must be 16 bytes") }
+		if rounds < 0 { return .Err("sm4: rounds must be non-negative") }
+		var w = Sm4Words{
+			w0: ReadBeU32(block, 0)
+			w1: ReadBeU32(block, 4)
+			w2: ReadBeU32(block, 8)
+			w3: ReadBeU32(block, 12)
+		}
+		var r: I64 = 0
+		for r < rounds {
+			w = self.CryptWords(self.rk, w)
+			r += 1
+		}
+		let out: List[U8] = []
+		PushBeU32(out, w.w0)
+		PushBeU32(out, w.w1)
+		PushBeU32(out, w.w2)
+		PushBeU32(out, w.w3)
+		.Ok(out)
+	}
+}
+
+/// Applies PKCS#7 padding for a given `blockSize` (1..255).
+pub fun Pkcs7Pad(data: List[U8], blockSize: I64) -> List[U8] ! String {
+	if blockSize <= 0 || blockSize > 255 {
+		return .Err("pkcs7: invalid block size")
+	}
+	let padLen = blockSize - data.Len() % blockSize
+	let out: List[U8] = []
+	for b in data {
+		out.Push(b)
+	}
+	var i: I64 = 0
+	for i < padLen {
+		out.Push(padLen as U8)
+		i += 1
+	}
+	.Ok(out)
+}
+
+/// Validates and removes PKCS#7 padding for a given `blockSize` (1..255).
+pub fun Pkcs7Unpad(data: List[U8], blockSize: I64) -> List[U8] ! String {
+	if blockSize <= 0 || blockSize > 255 {
+		return .Err("pkcs7: invalid block size")
+	}
+	let n = data.Len()
+	if n == 0 || n % blockSize != 0 { return .Err("pkcs7: invalid padded length") }
+	let padLen = data[n - 1] as I64
+	if padLen <= 0 || padLen > blockSize {
+		return .Err("pkcs7: invalid padding value")
+	}
+	var bad: U8 = 0 as U8
+	var i: I64 = 0
+	for i < blockSize {
+		let idx = n - 1 - i
+		let expected = padLen as U8
+		let diff = data[idx] ^ expected
+		if i < padLen {
+			bad = bad | diff
+		}
+		i += 1
+	}
+	if bad != 0 as U8 { return .Err("pkcs7: corrupted padding bytes") }
+	let out: List[U8] = []
+	let outLen = n - padLen
+	i = 0
+	for i < outLen {
+		out.Push(data[i])
+		i += 1
+	}
+	.Ok(out)
+}
+
+/// Encrypts `plaintext` with SM4-ECB using PKCS#7 padding.
+pub fun Sm4EcbEncrypt(key: List[U8], plaintext: List[U8]) -> List[U8] ! String {
+	let cipher = try Sm4Cipher.New(key)
+	let padded = try Pkcs7Pad(plaintext, 16)
+	let out: List[U8] = []
+	var off: I64 = 0
+	for off < padded.Len() {
+		let blk = cipher.EncryptBlockAt(padded, off)
+		for b in blk {
+			out.Push(b)
+		}
+		off += 16
+	}
+	.Ok(out)
+}
+
+/// Decrypts SM4-ECB ciphertext and strips PKCS#7 padding.
+pub fun Sm4EcbDecrypt(key: List[U8], ciphertext: List[U8]) -> List[U8] ! String {
+	let cipher = try Sm4Cipher.New(key)
+	if ciphertext.Len() == 0 || ciphertext.Len() % 16 != 0 {
+		return .Err("sm4-ecb: ciphertext length must be a positive multiple of 16")
+	}
+	let plainPadded: List[U8] = []
+	var off: I64 = 0
+	for off < ciphertext.Len() {
+		let blk = cipher.DecryptBlockAt(ciphertext, off)
+		for b in blk {
+			plainPadded.Push(b)
+		}
+		off += 16
+	}
+	Pkcs7Unpad(plainPadded, 16)
+}
+
+/// Encrypts `plaintext` with SM4-CBC using a 16-byte `iv` and PKCS#7 padding.
+pub fun Sm4CbcEncrypt(key: List[U8], iv: List[U8], plaintext: List[U8]) -> List[U8] ! String {
+	if iv.Len() != 16 { return .Err("sm4-cbc: iv must be 16 bytes") }
+	let cipher = try Sm4Cipher.New(key)
+	let padded = try Pkcs7Pad(plaintext, 16)
+	let out: List[U8] = []
+	var prev: List[U8] = []
+	for b in iv {
+		prev.Push(b)
+	}
+	var off: I64 = 0
+	for off < padded.Len() {
+		let xored: List[U8] = []
+		var i: I64 = 0
+		for i < 16 {
+			xored.Push(padded[off + i] ^ prev[i])
+			i += 1
+		}
+		let enc = cipher.EncryptBlockAt(xored, 0)
+		for b in enc {
+			out.Push(b)
+		}
+		prev = enc
+		off += 16
+	}
+	.Ok(out)
+}
+
+/// Decrypts SM4-CBC ciphertext using a 16-byte `iv` and strips PKCS#7 padding.
+pub fun Sm4CbcDecrypt(key: List[U8], iv: List[U8], ciphertext: List[U8]) -> List[U8] ! String {
+	if iv.Len() != 16 { return .Err("sm4-cbc: iv must be 16 bytes") }
+	if ciphertext.Len() == 0 || ciphertext.Len() % 16 != 0 {
+		return .Err("sm4-cbc: ciphertext length must be a positive multiple of 16")
+	}
+	let cipher = try Sm4Cipher.New(key)
+	let plainPadded: List[U8] = []
+	var prev: List[U8] = []
+	for b in iv {
+		prev.Push(b)
+	}
+	var off: I64 = 0
+	for off < ciphertext.Len() {
+		let dec = cipher.DecryptBlockAt(ciphertext, off)
+		var i: I64 = 0
+		for i < 16 {
+			plainPadded.Push(dec[i] ^ prev[i])
+			i += 1
+		}
+		let nextPrev: List[U8] = []
+		i = 0
+		for i < 16 {
+			nextPrev.Push(ciphertext[off + i])
+			i += 1
+		}
+		prev = nextPrev
+		off += 16
+	}
+	Pkcs7Unpad(plainPadded, 16)
+}
+
+fun IncrementBe128(ctr: List[U8]) {
+	var i: I64 = 15
+	for i >= 0 {
+		let next = ctr[i] as U32 + 1 as U32
+		ctr.Set(i, (next & 0xFF as U32) as U8)
+		if next <= 0xFF as U32 { return }
+		i -= 1
+	}
+}
+
+/// Encrypts or decrypts `data` with SM4-CTR using a 16-byte initial counter `iv`.
+pub fun Sm4CtrCrypt(key: List[U8], iv: List[U8], data: List[U8]) -> List[U8] ! String {
+	if iv.Len() != 16 { return .Err("sm4-ctr: iv must be 16 bytes") }
+	let cipher = try Sm4Cipher.New(key)
+	let ctr: List[U8] = []
+	for b in iv {
+		ctr.Push(b)
+	}
+	let out: List[U8] = []
+	var off: I64 = 0
+	for off < data.Len() {
+		let ks = cipher.EncryptBlockAt(ctr, 0)
+		IncrementBe128(ctr)
+		var i: I64 = 0
+		for i < 16 && off + i < data.Len() {
+			out.Push(data[off + i] ^ ks[i])
+			i += 1
+		}
+		off += 16
+	}
+	.Ok(out)
+}
+
+// ===== SM4-GCM (RFC 8998 / NIST SP 800-38D) =====
+
+struct Gf128 {
+	hi: U64
+	lo: U64
+}
+
+fun ReadBeU64(buf: List[U8], off: I64) -> U64 {
+	let hi = ReadBeU32(buf, off) as U64
+	let lo = ReadBeU32(buf, off + 4) as U64
+	hi << 32 | lo
+}
+
+fun PushBeU64(out: List[U8], v: U64) {
+	PushBeU32(out, (v >> 32 & 0xFFFFFFFF as U64) as U32)
+	PushBeU32(out, (v & 0xFFFFFFFF as U64) as U32)
+}
+
+fun Gf128FromBytes(buf: List[U8], off: I64) -> Gf128 {
+	Gf128{ hi: ReadBeU64(buf, off); lo: ReadBeU64(buf, off + 8) }
+}
+
+fun Gf128ToBytes(v: Gf128) -> List[U8] {
+	let out: List[U8] = []
+	PushBeU64(out, v.hi)
+	PushBeU64(out, v.lo)
+	out
+}
+
+/// Constant-time multiplication in GF(2^128) with NIST SP 800-38D polynomial x^128+x^7+x^2+x+1.
+fun Gf128Mul(x: Gf128, y: Gf128) -> Gf128 {
+	var zHi: U64 = 0 as U64
+	var zLo: U64 = 0 as U64
+	var vHi = y.hi
+	var vLo = y.lo
+	let redPoly: U64 = 0xE100000000000000 as U64
+
+	var i: I64 = 0
+	for i < 128 {
+		let bit = if i < 64 { x.hi >> (63 - i) as U64 & 1 as U64 } else { x.lo >> (127 - i) as U64 & 1 as U64 }
+		let mask = 0 as U64 - bit
+		zHi = zHi ^ vHi & mask
+		zLo = zLo ^ vLo & mask
+
+		let lsb = vLo & 1 as U64
+		let rMask = 0 as U64 - lsb
+		vLo = vLo >> 1 | vHi << 63
+		vHi = vHi >> 1 ^ redPoly & rMask
+		i += 1
+	}
+	Gf128{ hi: zHi; lo: zLo }
+}
+
+fun GhashUpdateBytes(yIn: Gf128, h: Gf128, data: List[U8]) -> Gf128 {
+	var y = yIn
+	var off: I64 = 0
+	for off + 16 <= data.Len() {
+		let blk = Gf128FromBytes(data, off)
+		y = Gf128Mul(Gf128{ hi: y.hi ^ blk.hi; lo: y.lo ^ blk.lo }, h)
+		off += 16
+	}
+	if off < data.Len() {
+		let tail: List[U8] = []
+		var i = off
+		for i < data.Len() {
+			tail.Push(data[i])
+			i += 1
+		}
+		for tail.Len() < 16 {
+			tail.Push(0 as U8)
+		}
+		let blk = Gf128FromBytes(tail, 0)
+		y = Gf128Mul(Gf128{ hi: y.hi ^ blk.hi; lo: y.lo ^ blk.lo }, h)
+	}
+	y
+}
+
+fun Ghash(h: Gf128, aad: List[U8], ct: List[U8]) -> Gf128 {
+	var y = Gf128{ hi: 0 as U64; lo: 0 as U64 }
+	y = GhashUpdateBytes(y, h, aad)
+	y = GhashUpdateBytes(y, h, ct)
+	let aadBits = aad.Len() as U64 * 8 as U64
+	let ctBits = ct.Len() as U64 * 8 as U64
+	Gf128Mul(Gf128{ hi: y.hi ^ aadBits; lo: y.lo ^ ctBits }, h)
+}
+
+fun GcmInc32(ctr: List[U8]) -> List[U8] {
+	let out: List[U8] = []
+	var i: I64 = 0
+	for i < 12 {
+		out.Push(ctr[i])
+		i += 1
+	}
+	let c = ReadBeU32(ctr, 12) + 1 as U32
+	PushBeU32(out, c)
+	out
+}
+
+fun GcmComputeJ0(h: Gf128, nonce: List[U8]) -> List[U8] {
+	if nonce.Len() == 12 {
+		let j0: List[U8] = []
+		for b in nonce {
+			j0.Push(b)
+		}
+		j0.Push(0 as U8)
+		j0.Push(0 as U8)
+		j0.Push(0 as U8)
+		j0.Push(1 as U8)
+		return j0
+	}
+	let emptyAad: List[U8] = []
+	Gf128ToBytes(Ghash(h, emptyAad, nonce))
+}
+
+fun GcmGctr(cipher: Sm4Cipher, icb: List[U8], data: List[U8]) -> List[U8] {
+	let out: List[U8] = []
+	var ctr: List[U8] = []
+	for b in icb {
+		ctr.Push(b)
+	}
+	var off: I64 = 0
+	for off < data.Len() {
+		let ks = cipher.EncryptBlockAt(ctr, 0)
+		ctr = GcmInc32(ctr)
+		var i: I64 = 0
+		for i < 16 && off + i < data.Len() {
+			out.Push(data[off + i] ^ ks[i])
+			i += 1
+		}
+		off += 16
+	}
+	out
+}
+
+/// Encrypts and authenticates `plaintext` under SM4-GCM (RFC 8998 / NIST SP 800-38D).
+/// Returns `ciphertext || tag` where the authentication tag is 16 bytes.
+pub fun Sm4GcmSeal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! String {
+	if nonce.Len() == 0 { return .Err("sm4-gcm: nonce must not be empty") }
+	let cipher = try Sm4Cipher.New(key)
+	let zeroBlock: List[U8] = [0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8]
+	let hBytes = cipher.EncryptBlockAt(zeroBlock, 0)
+	let h = Gf128FromBytes(hBytes, 0)
+	let j0 = GcmComputeJ0(h, nonce)
+	let ct = GcmGctr(cipher, GcmInc32(j0), plaintext)
+	let s = Gf128ToBytes(Ghash(h, aad, ct))
+	let ej0 = cipher.EncryptBlockAt(j0, 0)
+
+	let out: List[U8] = []
+	for b in ct {
+		out.Push(b)
+	}
+	var i: I64 = 0
+	for i < 16 {
+		out.Push(s[i] ^ ej0[i])
+		i += 1
+	}
+	.Ok(out)
+}
+
+/// Verifies the 16-byte authentication tag in constant time and decrypts SM4-GCM `ciphertextWithTag`.
+pub fun Sm4GcmOpen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! String {
+	if nonce.Len() == 0 { return .Err("sm4-gcm: nonce must not be empty") }
+	if ciphertextWithTag.Len() < 16 {
+		return .Err("sm4-gcm: ciphertext shorter than 16-byte authentication tag")
+	}
+	let cipher = try Sm4Cipher.New(key)
+	let zeroBlock: List[U8] = [0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8]
+	let hBytes = cipher.EncryptBlockAt(zeroBlock, 0)
+	let h = Gf128FromBytes(hBytes, 0)
+	let j0 = GcmComputeJ0(h, nonce)
+
+	let ctLen = ciphertextWithTag.Len() - 16
+	let ct: List[U8] = []
+	var i: I64 = 0
+	for i < ctLen {
+		ct.Push(ciphertextWithTag[i])
+		i += 1
+	}
+	let providedTag: List[U8] = []
+	for i < ciphertextWithTag.Len() {
+		providedTag.Push(ciphertextWithTag[i])
+		i += 1
+	}
+
+	let s = Gf128ToBytes(Ghash(h, aad, ct))
+	let ej0 = cipher.EncryptBlockAt(j0, 0)
+	let expectedTag: List[U8] = []
+	i = 0
+	for i < 16 {
+		expectedTag.Push(s[i] ^ ej0[i])
+		i += 1
+	}
+
+	if !ConstantTimeEqual(expectedTag, providedTag) {
+		return .Err("sm4-gcm: authentication tag mismatch")
+	}
+	.Ok(GcmGctr(cipher, GcmInc32(j0), ct))
+}
