@@ -320,28 +320,32 @@ pub fun Pkcs7Pad(data: List[U8], blockSize: I64) -> List[U8] ! String {
 }
 
 /// Validates and removes PKCS#7 padding for a given `blockSize` (1..255).
+///
+/// Validation scans the entire final block in constant time with respect to
+/// padding byte values (no data-dependent early exit on padding contents) and
+/// reports every failure with a single generic error to avoid padding oracles.
 pub fun Pkcs7Unpad(data: List[U8], blockSize: I64) -> List[U8] ! String {
-	if blockSize <= 0 || blockSize > 255 {
-		return .Err("pkcs7: invalid block size")
-	}
+	if blockSize <= 0 || blockSize > 255 { return .Err("pkcs7: invalid padding") }
 	let n = data.Len()
-	if n == 0 || n % blockSize != 0 { return .Err("pkcs7: invalid padded length") }
-	let padLen = data[n - 1] as I64
-	if padLen <= 0 || padLen > blockSize {
-		return .Err("pkcs7: invalid padding value")
-	}
-	var bad: U8 = 0 as U8
+	if n == 0 || n % blockSize != 0 { return .Err("pkcs7: invalid padding") }
+	let zero: U64 = 0 as U64
+	let padByte = data[n - 1] as U64
+	let blockU = blockSize as U64
+	// Range check in 1..blockSize, accumulated branchlessly (1 means invalid).
+	let badRange = (padByte > blockU) as U64 | (padByte == zero) as U64
+	var bad: U64 = badRange
 	var i: I64 = 0
 	for i < blockSize {
 		let idx = n - 1 - i
-		let expected = padLen as U8
-		let diff = data[idx] ^ expected
-		if i < padLen {
-			bad = bad | diff
-		}
+		let byteVal = data[idx] as U64
+		let diff = byteVal ^ padByte
+		// All-ones mask when i < padLen, zero otherwise (unsigned underflow).
+		let mask = zero - (i as U64 - padByte >> 63)
+		bad = bad | diff & mask
 		i += 1
 	}
-	if bad != 0 as U8 { return .Err("pkcs7: corrupted padding bytes") }
+	if bad != zero { return .Err("pkcs7: invalid padding") }
+	let padLen = padByte as I64
 	let out: List[U8] = []
 	let outLen = n - padLen
 	i = 0

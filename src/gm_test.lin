@@ -876,6 +876,101 @@ fun TestInvFieldGoodAndPkcs7Boundaries(t: ^testing.Test) {
 	}
 }
 
+fun Pkcs7RejectError(t: ^testing.Test, data: List[U8], blockSize: I64) -> String {
+	match Pkcs7Unpad(data, blockSize) {
+		.Ok(_) => {
+			t.Fail("expected PKCS#7 unpad failure")
+			""
+		}
+		.Err(e) => e
+	}
+}
+
+@Test
+fun TestPkcs7UnpadConstantTimeGenericErrors(t: ^testing.Test) {
+	const EXPECTED_ERR: String = "pkcs7: invalid padding"
+
+	// Valid unpadding across every block pad length, including a full block of padding.
+	var padLen: I64 = 1
+	for padLen <= 16 {
+		let data = RepeatByte(0x5a as U8, 16 - padLen)
+		let padded = match Pkcs7Pad(data, 16) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+		let unpadded = match Pkcs7Unpad(padded, 16) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+		t.Assert(ConstantTimeEqual(unpadded, data), "valid PKCS#7 unpad failed for pad length")
+		padLen += 1
+	}
+
+	// Every invalid padding shape must fail with the same generic error.
+	let empty: List[U8] = []
+	t.Equal(Pkcs7RejectError(t, empty, 16), EXPECTED_ERR)
+	let tooShort = RepeatByte(0 as U8, 15)
+	t.Equal(Pkcs7RejectError(t, tooShort, 16), EXPECTED_ERR)
+	let wrongLength = RepeatByte(1 as U8, 20)
+	t.Equal(Pkcs7RejectError(t, wrongLength, 16), EXPECTED_ERR)
+
+	let lastZero = RepeatByte(1 as U8, 16)
+	lastZero.Set(15, 0 as U8)
+	t.Equal(Pkcs7RejectError(t, lastZero, 16), EXPECTED_ERR)
+
+	let lastTooBig = RepeatByte(1 as U8, 16)
+	lastTooBig.Set(15, 17 as U8)
+	t.Equal(Pkcs7RejectError(t, lastTooBig, 16), EXPECTED_ERR)
+
+	let lastMax = RepeatByte(255 as U8, 16)
+	t.Equal(Pkcs7RejectError(t, lastMax, 16), EXPECTED_ERR)
+
+	let inconsistent = RepeatByte(4 as U8, 16)
+	inconsistent.Set(12, 3 as U8)
+	t.Equal(Pkcs7RejectError(t, inconsistent, 16), EXPECTED_ERR)
+
+	let earlyTailChanged = RepeatByte(16 as U8, 16)
+	earlyTailChanged.Set(0, 15 as U8)
+	t.Equal(Pkcs7RejectError(t, earlyTailChanged, 16), EXPECTED_ERR)
+
+	let invalidLen = RepeatByte(8 as U8, 16)
+	t.Equal(Pkcs7RejectError(t, invalidLen, 0), EXPECTED_ERR)
+	t.Equal(Pkcs7RejectError(t, invalidLen, 256), EXPECTED_ERR)
+
+	// Ciphertext decryption with invalid padding surfaces the same generic error.
+	let key = MustHex(t, "0123456789abcdeffedcba9876543210")
+	let cipher = match Sm4Cipher.New(key) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	let rawBlock = ZeroBytes(16)
+	let ct = ZeroBytes(16)
+	match cipher.EncryptBlockInto(ct, 0, rawBlock, 0) {
+		.Ok(_) => {}
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	match Sm4EcbDecrypt(key, ct) {
+		.Ok(_) => t.Fail("expected generic PKCS#7 error from SM4-ECB decrypt")
+		.Err(e) => t.Equal(e, EXPECTED_ERR)
+	}
+	match Sm4CbcDecrypt(key, ZeroBytes(16), ct) {
+		.Ok(_) => t.Fail("expected generic PKCS#7 error from SM4-CBC decrypt")
+		.Err(e) => t.Equal(e, EXPECTED_ERR)
+	}
+}
+
 @Test
 fun TestSm2RandomizedKeyGenSignAndEncrypt(t: ^testing.Test) {
 	let priv = match Sm2PrivateKey.GenerateKey() {
