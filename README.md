@@ -32,7 +32,7 @@ Add `gm` to your `lin.toml`:
 
 ```toml
 [dependencies]
-"lin-community/gm" = "0.1.4"
+"lin-community/gm" = "0.1.5"
 ```
 
 ## Quick Start
