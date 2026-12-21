@@ -909,3 +909,118 @@ fun TestSm2RandomizedKeyGenSignAndEncrypt(t: ^testing.Test) {
 
 	t.Assert(ConstantTimeEqual(decLeg, msg), "randomized SM2 C1C2C3 round-trip failed")
 }
+
+fun Sm4GcmExpectedTag(t: ^testing.Test, key: List[U8], nonce: List[U8], ct: List[U8], aad: List[U8]) -> List[U8] {
+	let cipher = match Sm4Cipher.New(key) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			return RepeatByte(0 as U8, 16)
+		}
+	}
+	let hBytes = match cipher.EncryptBlock(RepeatByte(0 as U8, 16)) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail(e)
+			return RepeatByte(0 as U8, 16)
+		}
+	}
+	let h = crypto.Gf128FromBytes(hBytes, 0)
+	let table = crypto.GfTableFromH(h)
+	let s = crypto.Gf128ToBytes(crypto.GhashTable(table, aad, ct))
+	let j0: List[U8] = []
+	for b in nonce {
+		j0.Push(b)
+	}
+	j0.Push(0 as U8)
+	j0.Push(0 as U8)
+	j0.Push(0 as U8)
+	j0.Push(1 as U8)
+	let ej0 = match cipher.EncryptBlock(j0) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail(e)
+			return RepeatByte(0 as U8, 16)
+		}
+	}
+	let tag = RepeatByte(0 as U8, 16)
+	var i: I64 = 0
+	for i < 16 {
+		tag.Set(i, s[i] ^ ej0[i])
+		i += 1
+	}
+	tag
+}
+
+@Test
+fun TestSm4GcmCryptoHelperParityAndVectors(t: ^testing.Test) {
+	// RFC 8998 Appendix A.1 vector: SM4-GCM output matches crypto GF(2^128)/GHASH helpers bit-for-bit.
+	let key = MustHex(t, "0123456789abcdeffedcba9876543210")
+	let nonce = MustHex(t, "00001234567800000000abcd")
+	let aad = MustHex(t, "feedfacedeadbeeffeedfacedeadbeefabaddad2")
+	let pt = MustHex(t, "aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbccccccccccccccccddddddddddddddddeeeeeeeeeeeeeeeeffffffffffffffffeeeeeeeeeeeeeeeeaaaaaaaaaaaaaaaa")
+	let expectedSealed = "17f399f08c67d5ee19d0dc9969c4bb7d5fd46fd3756489069157b282bb200735d82710ca5c22f0ccfa7cbf93d496ac15a56834cbcf98c397b4024a2691233b8d83de3541e4c2b58177e065a9bf7b62ec"
+	let sealed = match Sm4GcmSeal(key, nonce, pt, aad) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Equal(BytesToHex(sealed), expectedSealed)
+	let ct = SliceBytes(sealed, 0, pt.Len())
+	let tag = SliceBytes(sealed, pt.Len(), sealed.Len())
+	let expectedTag = Sm4GcmExpectedTag(t, key, nonce, ct, aad)
+	t.Equal(BytesToHex(tag), BytesToHex(expectedTag))
+	t.Equal(BytesToHex(tag), "83de3541e4c2b58177e065a9bf7b62ec")
+
+	// Length/AAD matrix including empty and partial 16-byte blocks; full and truncated tags
+	// must equal the tag derived from the exported crypto helpers and round-trip through Open.
+	let lengths: List[I64] = [0, 1, 7, 15, 16, 17, 31, 32, 33, 64]
+	for ptLen in lengths {
+		let p = RepeatByte(0x5a as U8, ptLen)
+		let ad = RepeatByte(0xa5 as U8, ptLen * 7 % 40)
+		let sealedX = match Sm4GcmSeal(key, nonce, p, ad) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+		t.Equal(sealedX.Len(), ptLen + 16)
+		let ctX = SliceBytes(sealedX, 0, ptLen)
+		let tagX = SliceBytes(sealedX, ptLen, sealedX.Len())
+		let expectedTagX = Sm4GcmExpectedTag(t, key, nonce, ctX, ad)
+		t.Equal(BytesToHex(tagX), BytesToHex(expectedTagX))
+
+		let opened = match Sm4GcmOpen(key, nonce, sealedX, ad) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+		t.Assert(ConstantTimeEqual(opened, p), "SM4-GCM helper parity open failed")
+
+		var tl: I64 = 12
+		for tl <= 16 {
+			let sealedT = match Sm4GcmSealWithTagLen(key, nonce, p, ad, tl) {
+				.Ok(v) => v
+				.Err(e) => {
+					t.Fail(e)
+					return
+				}
+			}
+			t.Equal(BytesToHex(SliceBytes(sealedT, ptLen, sealedT.Len())), BytesToHex(SliceBytes(sealedX, ptLen, ptLen + tl)))
+			let openedT = match Sm4GcmOpenWithTagLen(key, nonce, sealedT, ad, tl) {
+				.Ok(v) => v
+				.Err(e) => {
+					t.Fail(e)
+					return
+				}
+			}
+			t.Assert(ConstantTimeEqual(openedT, p), "SM4-GCM truncated tag helper parity open failed")
+			tl += 1
+		}
+	}
+}

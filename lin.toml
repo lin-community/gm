@@ -8,3 +8,4 @@ description_zh = "纯 Lin 实现的国密算法库（SM2、SM3、SM4），涵盖
 license = "Apache-2.0"
 
 [dependencies]
+"lin-community/crypto" = "0.1.6"
