@@ -4,7 +4,12 @@
 //! elliptic curve operations, compressed/uncompressed point codecs, `ComputeZA`,
 //! digital signatures (GM/T 0003.2, raw `r||s` and ASN.1 DER), and public-key
 //! encryption/decryption (GM/T 0003.4, `C1C3C2` and legacy `C1C2C3`).
+//!
+//! Scalar multiplication uses a fixed 4-bit window with branchless masked table
+//! selection and branchless Jacobian double/add; secret scalars and RNG buffers
+//! are zeroized after use. See README for the side-channel model and limitations.
 
+import crypto
 import std.rand
 
 /// 256-bit unsigned integer stored as four little-endian 64-bit limbs.
@@ -27,17 +32,17 @@ struct SubBorrowRes {
 
 fun Add64C(a: U64, b: U64, cin: U64) -> AddCarryRes {
 	let s1 = a + b
-	let c1 = if s1 < a { 1 as U64 } else { 0 as U64 }
+	let c1 = (s1 < a) as U64
 	let s2 = s1 + cin
-	let c2 = if s2 < s1 { 1 as U64 } else { 0 as U64 }
+	let c2 = (s2 < s1) as U64
 	AddCarryRes{ sum: s2; carry: c1 + c2 }
 }
 
 fun Sub64B(a: U64, b: U64, bin: U64) -> SubBorrowRes {
 	let d1 = a - b
-	let b1 = if a < b { 1 as U64 } else { 0 as U64 }
+	let b1 = (a < b) as U64
 	let d2 = d1 - bin
-	let b2 = if d1 < bin { 1 as U64 } else { 0 as U64 }
+	let b2 = (d1 < bin) as U64
 	SubBorrowRes{ diff: d2; borrow: b1 + b2 }
 }
 
@@ -142,6 +147,67 @@ def U256 {
 		}
 		w >> bit & 1 as U64 != 0 as U64
 	}
+
+	/// Overwrites all four limbs with zero.
+	@Inline(false)
+	pub fun Zeroize(var self) {
+		self.w0 = 0 as U64
+		self.w1 = 0 as U64
+		self.w2 = 0 as U64
+		self.w3 = 0 as U64
+	}
+}
+
+@Inline(false)
+fun ZeroizeSensitiveBytes(buf: List[U8]) {
+	crypto.Zeroize(buf)
+}
+
+fun U256SelectMask(a: U256, b: U256, mask: U64) -> U256 {
+	U256{
+		w0: a.w0 ^ mask & (a.w0 ^ b.w0)
+		w1: a.w1 ^ mask & (a.w1 ^ b.w1)
+		w2: a.w2 ^ mask & (a.w2 ^ b.w2)
+		w3: a.w3 ^ mask & (a.w3 ^ b.w3)
+	}
+}
+
+fun U64Mask(bit: U64) -> U64 {
+	let zero: U64 = 0 as U64
+	zero - (bit & 1 as U64)
+}
+
+fun U64EqMask(a: U64, b: U64) -> U64 {
+	let zero: U64 = 0 as U64
+	let x = a ^ b
+	let nz = (x | zero - x) >> 63
+	U64Mask(nz ^ 1 as U64)
+}
+
+fun U256ZeroMask(a: U256) -> U64 {
+	let zero: U64 = 0 as U64
+	let v = a.w0 | a.w1 | a.w2 | a.w3
+	let nz = (v | zero - v) >> 63
+	U64Mask(nz ^ 1 as U64)
+}
+
+fun U256BitU64(a: U256, idx: I64) -> U64 {
+	let limb = idx / 64
+	let bit = (idx % 64) as U64
+	let w = if limb == 0 {
+		a.w0
+	} else if limb == 1 {
+		a.w1
+	} else if limb == 2 {
+		a.w2
+	} else {
+		a.w3
+	}
+	w >> bit & 1 as U64
+}
+
+fun U256BitMask(a: U256, idx: I64) -> U64 {
+	U64Mask(U256BitU64(a, idx))
 }
 
 struct U256Carry {
@@ -182,29 +248,27 @@ fun U256SubRaw(a: U256, b: U256) -> U256Carry {
 }
 
 fun U256Mod(a: U256, m: U256) -> U256 {
-	if a.Cmp(m) >= 0 {
-		U256SubRaw(a, m).val
-	} else {
-		a
-	}
+	let sub = U256SubRaw(a, m)
+	let zero: U64 = 0 as U64
+	let mask = zero - (sub.carry & 1 as U64)
+	U256SelectMask(sub.val, a, mask)
 }
 
 fun U256AddMod(a: U256, b: U256, m: U256) -> U256 {
 	let r = U256AddRaw(a, b)
-	if r.carry != 0 as U64 || r.val.Cmp(m) >= 0 {
-		U256SubRaw(r.val, m).val
-	} else {
-		r.val
-	}
+	let sub = U256SubRaw(r.val, m)
+	let zero: U64 = 0 as U64
+	let cond = r.carry | sub.carry ^ 1 as U64
+	let mask = zero - (cond & 1 as U64)
+	U256SelectMask(r.val, sub.val, mask)
 }
 
 fun U256SubMod(a: U256, b: U256, m: U256) -> U256 {
 	let r = U256SubRaw(a, b)
-	if r.carry != 0 as U64 {
-		U256AddRaw(r.val, m).val
-	} else {
-		r.val
-	}
+	let add = U256AddRaw(r.val, m)
+	let zero: U64 = 0 as U64
+	let mask = zero - (r.carry & 1 as U64)
+	U256SelectMask(r.val, add.val, mask)
 }
 
 fun U256FromBeBytesAt(bytes: List[U8], off: I64) -> U256 {
@@ -213,58 +277,6 @@ fun U256FromBeBytesAt(bytes: List[U8], off: I64) -> U256 {
 		w2: ReadBeU64(bytes, off + 8)
 		w1: ReadBeU64(bytes, off + 16)
 		w0: ReadBeU64(bytes, off + 24)
-	}
-}
-
-fun U256Shr1(a: U256) -> U256 {
-	U256{
-		w3: a.w3 >> 1
-		w2: a.w2 >> 1 | (a.w3 & 1 as U64) << 63
-		w1: a.w1 >> 1 | (a.w2 & 1 as U64) << 63
-		w0: a.w0 >> 1 | (a.w1 & 1 as U64) << 63
-	}
-}
-
-/// Computes `a^-1 mod m` (m odd) via binary extended Euclidean algorithm.
-/// Returns 0 if a == 0 mod m (caller assumes gcd(a, m) == 1 for prime m).
-fun U256InvMod(aIn: U256, m: U256) -> U256 {
-	let a = U256Mod(aIn, m)
-	if a.IsZero() { return U256.Zero() }
-	let one = U256.One()
-	if a.Eq(one) { return one }
-	var u = a
-	var v = m
-	var x1 = one
-	var x2 = U256.Zero()
-	for !u.Eq(one) && !v.Eq(one) {
-		for !u.IsOdd() {
-			u = U256Shr1(u)
-			if x1.IsOdd() {
-				x1 = U256AddRaw(U256AddRaw(U256Shr1(x1), U256Shr1(m)).val, one).val
-			} else {
-				x1 = U256Shr1(x1)
-			}
-		}
-		for !v.IsOdd() {
-			v = U256Shr1(v)
-			if x2.IsOdd() {
-				x2 = U256AddRaw(U256AddRaw(U256Shr1(x2), U256Shr1(m)).val, one).val
-			} else {
-				x2 = U256Shr1(x2)
-			}
-		}
-		if u.Cmp(v) >= 0 {
-			u = U256SubRaw(u, v).val
-			x1 = U256SubMod(x1, x2, m)
-		} else {
-			v = U256SubRaw(v, u).val
-			x2 = U256SubMod(x2, x1, m)
-		}
-	}
-	if u.Eq(one) {
-		x1
-	} else {
-		x2
 	}
 }
 
@@ -311,8 +323,8 @@ fun FpSub(a: U256, b: U256) -> U256 {
 }
 
 fun FpNeg(a: U256) -> U256 {
-	if a.IsZero() { return a }
-	U256SubRaw(Sm2CurveP(), a).val
+	let neg = U256SubRaw(Sm2CurveP(), a).val
+	U256SelectMask(neg, U256.Zero(), U256ZeroMask(a))
 }
 
 fun FpDouble(a: U256) -> U256 {
@@ -368,7 +380,9 @@ fun FpMul(a: U256, b: U256) -> U256 {
 		i += 1
 	}
 
-	for sc != 0 {
+	// Fixed-iteration Solinas carry propagation (additional iterations are no-ops once sc == 0).
+	var iter: I64 = 0
+	for iter < 4 {
 		let v = sc
 		sc = 0
 		acc.Set(7, acc[7] + v)
@@ -383,6 +397,7 @@ fun FpMul(a: U256, b: U256) -> U256 {
 			sc = s >> 32
 			i += 1
 		}
+		iter += 1
 	}
 
 	let res = U256{
@@ -403,9 +418,8 @@ fun FpPow(base: U256, exp: U256) -> U256 {
 	var b = base
 	var i: I64 = 0
 	for i < 256 {
-		if exp.GetBit(i) {
-			res = FpMul(res, b)
-		}
+		let mask = U256BitMask(exp, i)
+		res = U256SelectMask(res, FpMul(res, b), mask)
 		b = FpSqr(b)
 		i += 1
 	}
@@ -413,7 +427,9 @@ fun FpPow(base: U256, exp: U256) -> U256 {
 }
 
 fun FpInv(a: U256) -> U256 {
-	U256InvMod(a, Sm2CurveP())
+	// Fermat inversion: a^(p - 2) mod p in a fixed 256-iteration square-and-multiply loop.
+	let pMinus2 = U256.FromWordsBe(0xFFFFFFFEFFFFFFFF as U64, 0xFFFFFFFFFFFFFFFF as U64, 0xFFFFFFFF00000000 as U64, 0xFFFFFFFFFFFFFFFD as U64)
+	FpPow(a, pMinus2)
 }
 
 fun FpSqrt(a: U256) -> U256 ! String {
@@ -498,29 +514,21 @@ fun FnMontMul(a: U256, b: U256) -> U256 {
 		i += 1
 	}
 
-	// Conditional subtraction of n: result < 2n
-	var diff: Array[U64, 8] = Array.Zero()
-	var borrow: U64 = 0 as U64
-	i = 0
-	for i < 8 {
-		let sub = nl[i] + borrow
-		if t[i] >= sub {
-			diff.Set(i, t[i] - sub)
-			borrow = 0 as U64
-		} else {
-			diff.Set(i, t[i] + (1 as U64 << 32) - sub)
-			borrow = 1 as U64
-		}
-		i += 1
-	}
-	if t[8] != 0 as U64 || borrow == 0 as U64 { return U256FromLimbs32(diff) }
+	// Branchless conditional subtraction of n: result < 2n
 	var low: Array[U64, 8] = Array.Zero()
 	i = 0
 	for i < 8 {
 		low.Set(i, t[i])
 		i += 1
 	}
-	U256FromLimbs32(low)
+	let lowVal = U256FromLimbs32(low)
+	let subRes = U256SubRaw(lowVal, Sm2CurveN())
+	let borrow = subRes.carry
+	let zero: U64 = 0 as U64
+	let t8nz = (t[8] | zero - t[8]) >> 63
+	let subtract = t8nz | borrow ^ 1 as U64
+	let mask = zero - (subtract & 1 as U64)
+	U256SelectMask(lowVal, subRes.val, mask)
 }
 
 fun FnMul(aIn: U256, bIn: U256) -> U256 {
@@ -534,8 +542,24 @@ fun FnMul(aIn: U256, bIn: U256) -> U256 {
 	FnMontMul(prod, U256.One())
 }
 
+fun FnPow(base: U256, exp: U256) -> U256 {
+	let n = Sm2CurveN()
+	var res = U256.One()
+	var b = U256Mod(base, n)
+	var i: I64 = 0
+	for i < 256 {
+		let mask = U256BitMask(exp, i)
+		res = U256SelectMask(res, FnMul(res, b), mask)
+		b = FnMul(b, b)
+		i += 1
+	}
+	res
+}
+
 fun FnInv(a: U256) -> U256 {
-	U256InvMod(a, Sm2CurveN())
+	// Fermat inversion modulo n: a^(n - 2) mod n in a fixed 256-iteration loop.
+	let nMinus2 = U256.FromWordsBe(0xFFFFFFFEFFFFFFFF as U64, 0xFFFFFFFFFFFFFFFF as U64, 0x7203DF6B21C6052B as U64, 0x53BBF40939D54121 as U64)
+	FnPow(a, nMinus2)
 }
 
 // ===== Jacobian Projective Point Arithmetic on sm2p256v1 =====
@@ -560,9 +584,17 @@ fun JacFromAffine(x: U256, y: U256) -> JacPoint {
 	JacPoint{ x: x; y: y; z: U256.One() }
 }
 
+fun JacSelectMask(a: JacPoint, b: JacPoint, mask: U64) -> JacPoint {
+	JacPoint{
+		x: U256SelectMask(a.x, b.x, mask)
+		y: U256SelectMask(a.y, b.y, mask)
+		z: U256SelectMask(a.z, b.z, mask)
+	}
+}
+
 fun JacDouble(p: JacPoint) -> JacPoint {
-	if p.z.IsZero() || p.y.IsZero() { return JacInfinity() }
-	// Short Weierstrass doubling for a = p - 3 (EFD dbl-2001-b)
+	// Short Weierstrass doubling for a = p - 3 (EFD dbl-2001-b), evaluated
+	// unconditionally and masked to infinity for invalid/point-at-infinity input.
 	let delta = FpSqr(p.z)
 	let gamma = FpSqr(p.y)
 	let beta = FpMul(p.x, gamma)
@@ -581,13 +613,14 @@ fun JacDouble(p: JacPoint) -> JacPoint {
 	let gammaSq8 = FpDouble(FpDouble(FpDouble(FpSqr(gamma))))
 	let y3 = FpSub(FpMul(alpha, FpSub(beta4, x3)), gammaSq8)
 
-	JacPoint{ x: x3; y: y3; z: z3 }
+	let res = JacPoint{ x: x3; y: y3; z: z3 }
+	let isInf = U256ZeroMask(p.z) | U256ZeroMask(p.y)
+	JacSelectMask(res, JacInfinity(), isInf)
 }
 
 fun JacAdd(p: JacPoint, q: JacPoint) -> JacPoint {
-	if p.z.IsZero() { return q }
-	if q.z.IsZero() { return p }
-
+	// Branchless Jacobian addition: compute the normal group-law result, then
+	// blend the infinity/doubling/negation special cases with bitwise masks.
 	let z1z1 = FpSqr(p.z)
 	let z2z2 = FpSqr(q.z)
 	let u1 = FpMul(p.x, z2z2)
@@ -598,11 +631,6 @@ fun JacAdd(p: JacPoint, q: JacPoint) -> JacPoint {
 	let h = FpSub(u2, u1)
 	let r = FpSub(s2, s1)
 
-	if h.IsZero() {
-		if r.IsZero() { return JacDouble(p) }
-		return JacInfinity()
-	}
-
 	let hh = FpSqr(h)
 	let hhh = FpMul(h, hh)
 	let v = FpMul(u1, hh)
@@ -611,21 +639,46 @@ fun JacAdd(p: JacPoint, q: JacPoint) -> JacPoint {
 	let y3 = FpSub(FpMul(r, FpSub(v, x3)), FpMul(s1, hhh))
 	let z3 = FpMul(h, FpMul(p.z, q.z))
 
-	JacPoint{ x: x3; y: y3; z: z3 }
+	let norm = JacPoint{ x: x3; y: y3; z: z3 }
+	let hZero = U256ZeroMask(h)
+	let rZero = U256ZeroMask(r)
+	let pZero = U256ZeroMask(p.z)
+	let qZero = U256ZeroMask(q.z)
+	let dbl = JacDouble(p)
+	let inf = JacInfinity()
+	let hZeroRes = JacSelectMask(inf, dbl, rZero)
+	let res = JacSelectMask(norm, hZeroRes, hZero)
+	let resQ = JacSelectMask(res, p, qZero)
+	JacSelectMask(resQ, q, pZero)
 }
 
 fun JacToAffine(p: JacPoint) -> AffinePoint {
-	if p.z.IsZero() {
-		return AffinePoint{ x: U256.Zero(); y: U256.Zero(); infinity: true }
-	}
 	let zInv = FpInv(p.z)
 	let zInv2 = FpSqr(zInv)
 	let zInv3 = FpMul(zInv2, zInv)
-	AffinePoint{ x: FpMul(p.x, zInv2); y: FpMul(p.y, zInv3); infinity: false }
+	let x = FpMul(p.x, zInv2)
+	let y = FpMul(p.y, zInv3)
+	let zZero = U256ZeroMask(p.z)
+	AffinePoint{
+		x: U256SelectMask(x, U256.Zero(), zZero)
+		y: U256SelectMask(y, U256.Zero(), zZero)
+		infinity: p.z.IsZero()
+	}
+}
+
+fun JacSelectTable(tbl: List[JacPoint], index: U64) -> JacPoint {
+	// Constant-time table lookup: scan all 16 entries and mask-select the match
+	// instead of indexing `tbl` with the secret nibble.
+	var out = tbl[0]
+	var i: I64 = 1
+	for i < 16 {
+		out = JacSelectMask(out, tbl[i], U64EqMask(i as U64, index))
+		i += 1
+	}
+	out
 }
 
 fun ScalarMultJac(k: U256, base: JacPoint) -> JacPoint {
-	if k.IsZero() || base.z.IsZero() { return JacInfinity() }
 	// Fixed 4-bit window precomputation: table[i] = [i] * base for i in 0..15
 	let tbl: List[JacPoint] = [JacInfinity(), base]
 	var ti: I64 = 2
@@ -642,10 +695,11 @@ fun ScalarMultJac(k: U256, base: JacPoint) -> JacPoint {
 			d += 1
 		}
 		let bitLo = nibIdx * 4
-		let nib = (if k.GetBit(bitLo) { 1 as I64 } else { 0 as I64 }) + (if k.GetBit(bitLo + 1) { 2 as I64 } else { 0 as I64 }) + (if k.GetBit(bitLo + 2) { 4 as I64 } else { 0 as I64 }) + (if k.GetBit(bitLo + 3) { 8 as I64 } else { 0 as I64 })
-		if nib != 0 {
-			acc = JacAdd(acc, tbl[nib])
-		}
+		let nib: U64 = U256BitU64(k, bitLo) | U256BitU64(k, bitLo + 1) << 1 | U256BitU64(k, bitLo + 2) << 2 | U256BitU64(k, bitLo + 3) << 3
+		// Unconditional masked table selection and point addition on every window;
+		// nib == 0 selects tbl[0] = infinity and JacAdd(acc, infinity) == acc.
+		let q = JacSelectTable(tbl, nib)
+		acc = JacAdd(acc, q)
 		nibIdx -= 1
 	}
 	acc
@@ -794,8 +848,11 @@ fun Sm2RandomScalar(upperExclusive: U256) -> U256 ! String {
 			.Ok(bs) => bs
 			.Err(_) => return .Err("sm2: OS CSPRNG failed")
 		}
-		let k = try U256.FromBeBytes(raw)
+		let parsed = U256.FromBeBytes(raw)
+		ZeroizeSensitiveBytes(raw)
+		var k = try parsed
 		if !k.IsZero() && k.Cmp(upperExclusive) < 0 { return .Ok(k) }
+		k.Zeroize()
 		attempts += 1
 	}
 	.Err("sm2: failed to sample scalar in range")
@@ -848,6 +905,14 @@ def Sm2PrivateKey {
 
 	pub fun PublicKey(self) -> Sm2PublicKey {
 		self.pubKey
+	}
+
+	/// Overwrites the private scalar and stored public key coordinates in place with zeros.
+
+	@Inline(false)
+	pub fun Zeroize(var self) {
+		self.d = U256.Zero()
+		self.pubKey = Sm2PublicKey{ x: U256.Zero(); y: U256.Zero() }
 	}
 
 	/// Signs `msg` with `userId` and an explicit 32-byte ephemeral scalar `kBytes` (for KAT testing).
@@ -1041,7 +1106,14 @@ fun Sm2DigestMessage(userId: List[U8], pubKey: Sm2PublicKey, msg: List[U8]) -> U
 	U256.FromBeBytes(h.Finalize())
 }
 
-fun Sm2SignCore(privKey: Sm2PrivateKey, e: U256, k: U256) -> Sm2Signature ! String {
+fun Sm2SignCore(privKey: Sm2PrivateKey, e: U256, var k: U256) -> Sm2Signature ! String {
+	defer {
+		k.Zeroize()
+	}
+	var priv = privKey
+	defer {
+		priv.Zeroize()
+	}
 	let n = Sm2CurveN()
 	if k.IsZero() || k.Cmp(n) >= 0 {
 		return .Err("sm2: nonce k must satisfy 1 <= k <= n - 1")
@@ -1054,8 +1126,14 @@ fun Sm2SignCore(privKey: Sm2PrivateKey, e: U256, k: U256) -> Sm2Signature ! Stri
 		return .Err("sm2: degenerate nonce produced r == 0 or r + k == n")
 	}
 
-	let dPlus1Inv = FnInv(FnAdd(privKey.d, U256.One()))
-	let rd = FnMul(r, privKey.d)
+	var dPlus1Inv = FnInv(FnAdd(priv.d, U256.One()))
+	defer {
+		dPlus1Inv.Zeroize()
+	}
+	var rd = FnMul(r, priv.d)
+	defer {
+		rd.Zeroize()
+	}
 	let s = FnMul(dPlus1Inv, FnSub(k, rd))
 	if s.IsZero() { return .Err("sm2: degenerate nonce produced s == 0") }
 	.Ok(Sm2Signature{ r: r; s: s })
@@ -1064,8 +1142,8 @@ fun Sm2SignCore(privKey: Sm2PrivateKey, e: U256, k: U256) -> Sm2Signature ! Stri
 /// Deterministically signs `msg` with `userId` and explicit 32-byte nonce `kBytes` (GM/T 0003.2).
 pub fun Sm2SignWithK(privKey: Sm2PrivateKey, userId: List[U8], msg: List[U8], kBytes: List[U8]) -> Sm2Signature ! String {
 	let e = try Sm2DigestMessage(userId, privKey.pubKey, msg)
-	let k = try U256.FromBeBytes(kBytes)
-	Sm2SignCore(privKey, e, k)
+	var k = try U256.FromBeBytes(kBytes)
+	Sm2SignCore(privKey, e, var k)
 }
 
 /// Signs `msg` with `userId` using OS CSPRNG randomness (GM/T 0003.2).
@@ -1074,8 +1152,8 @@ pub fun Sm2Sign(privKey: Sm2PrivateKey, userId: List[U8], msg: List[U8]) -> Sm2S
 	let n = Sm2CurveN()
 	var attempts: I64 = 0
 	for attempts < 64 {
-		let k = try Sm2RandomScalar(n)
-		if let .Ok(sig) = Sm2SignCore(privKey, e, k) {
+		var k = try Sm2RandomScalar(n)
+		if let .Ok(sig) = Sm2SignCore(privKey, e, var k) {
 			return .Ok(sig)
 		}
 		attempts += 1
@@ -1157,7 +1235,10 @@ fun IsAllZeroBytes(data: List[U8]) -> Bool {
 	acc == 0 as U8
 }
 
-fun Sm2EncryptCore(pubKey: Sm2PublicKey, plaintext: List[U8], k: U256, mode: Sm2CipherMode) -> List[U8] ! String {
+fun Sm2EncryptCore(pubKey: Sm2PublicKey, plaintext: List[U8], var k: U256, mode: Sm2CipherMode) -> List[U8] ! String {
+	defer {
+		k.Zeroize()
+	}
 	if !pubKey.IsValid() { return .Err("sm2: invalid recipient public key") }
 	if plaintext.Len() == 0 { return .Err("sm2: plaintext must not be empty") }
 	let n = Sm2CurveN()
@@ -1167,11 +1248,20 @@ fun Sm2EncryptCore(pubKey: Sm2PublicKey, plaintext: List[U8], k: U256, mode: Sm2
 
 	let c1Pt = ScalarBaseMultAffine(k)
 	if c1Pt.infinity { return .Err("sm2: [k]G is at infinity") }
-	let sPt = ScalarMultAffine(k, pubKey.x, pubKey.y)
+	var sPt = ScalarMultAffine(k, pubKey.x, pubKey.y)
+	defer {
+		sPt = AffinePoint{ x: U256.Zero(); y: U256.Zero(); infinity: true }
+	}
 	if sPt.infinity { return .Err("sm2: [k]PB is at infinity") }
 
 	let x2 = sPt.x.ToBeBytes()
+	defer {
+		ZeroizeSensitiveBytes(x2)
+	}
 	let y2 = sPt.y.ToBeBytes()
+	defer {
+		ZeroizeSensitiveBytes(y2)
+	}
 
 	let z: List[U8] = []
 	for b in x2 {
@@ -1180,7 +1270,13 @@ fun Sm2EncryptCore(pubKey: Sm2PublicKey, plaintext: List[U8], k: U256, mode: Sm2
 	for b in y2 {
 		z.Push(b)
 	}
+	defer {
+		ZeroizeSensitiveBytes(z)
+	}
 	let t = Sm2Kdf(z, plaintext.Len())
+	defer {
+		ZeroizeSensitiveBytes(t)
+	}
 	if IsAllZeroBytes(t) { return .Err("sm2: KDF derived all-zero mask") }
 
 	let c2: List[U8] = []
@@ -1224,8 +1320,8 @@ fun Sm2EncryptCore(pubKey: Sm2PublicKey, plaintext: List[U8], k: U256, mode: Sm2
 
 /// Deterministically encrypts `plaintext` with an explicit 32-byte nonce `kBytes` (GM/T 0003.4).
 pub fun Sm2EncryptWithK(pubKey: Sm2PublicKey, plaintext: List[U8], kBytes: List[U8], mode: Sm2CipherMode) -> List[U8] ! String {
-	let k = try U256.FromBeBytes(kBytes)
-	Sm2EncryptCore(pubKey, plaintext, k, mode)
+	var k = try U256.FromBeBytes(kBytes)
+	Sm2EncryptCore(pubKey, plaintext, var k, mode)
 }
 
 /// Encrypts `plaintext` for `pubKey` using OS CSPRNG randomness (GM/T 0003.4).
@@ -1235,8 +1331,8 @@ pub fun Sm2Encrypt(pubKey: Sm2PublicKey, plaintext: List[U8], mode: Sm2CipherMod
 	let n = Sm2CurveN()
 	var attempts: I64 = 0
 	for attempts < 64 {
-		let k = try Sm2RandomScalar(n)
-		if let .Ok(ct) = Sm2EncryptCore(pubKey, plaintext, k, mode) {
+		var k = try Sm2RandomScalar(n)
+		if let .Ok(ct) = Sm2EncryptCore(pubKey, plaintext, var k, mode) {
 			return .Ok(ct)
 		}
 		attempts += 1
@@ -1246,6 +1342,10 @@ pub fun Sm2Encrypt(pubKey: Sm2PublicKey, plaintext: List[U8], mode: Sm2CipherMod
 
 /// Decrypts an SM2 ciphertext (supports both uncompressed 65-byte and compressed 33-byte `C1`).
 pub fun Sm2Decrypt(privKey: Sm2PrivateKey, ciphertext: List[U8], mode: Sm2CipherMode) -> List[U8] ! String {
+	var priv = privKey
+	defer {
+		priv.Zeroize()
+	}
 	if ciphertext.Len() == 0 { return .Err("sm2: empty ciphertext") }
 	let c1Len = if ciphertext[0] == 0x04 as U8 {
 		65
@@ -1293,11 +1393,20 @@ pub fun Sm2Decrypt(privKey: Sm2PrivateKey, ciphertext: List[U8], mode: Sm2Cipher
 		}
 	}
 
-	let sPt = ScalarMultAffine(privKey.d, c1.x, c1.y)
+	var sPt = ScalarMultAffine(priv.d, c1.x, c1.y)
+	defer {
+		sPt = AffinePoint{ x: U256.Zero(); y: U256.Zero(); infinity: true }
+	}
 	if sPt.infinity { return .Err("sm2: [d]C1 is at infinity") }
 
 	let x2 = sPt.x.ToBeBytes()
+	defer {
+		ZeroizeSensitiveBytes(x2)
+	}
 	let y2 = sPt.y.ToBeBytes()
+	defer {
+		ZeroizeSensitiveBytes(y2)
+	}
 	let z: List[U8] = []
 	for b in x2 {
 		z.Push(b)
@@ -1305,7 +1414,13 @@ pub fun Sm2Decrypt(privKey: Sm2PrivateKey, ciphertext: List[U8], mode: Sm2Cipher
 	for b in y2 {
 		z.Push(b)
 	}
+	defer {
+		ZeroizeSensitiveBytes(z)
+	}
 	let t = Sm2Kdf(z, c2Len)
+	defer {
+		ZeroizeSensitiveBytes(t)
+	}
 	if IsAllZeroBytes(t) { return .Err("sm2: KDF derived all-zero mask") }
 
 	let plain: List[U8] = []

@@ -41,6 +41,34 @@ fun CloneBytes(src: List[U8]) -> List[U8] {
 	out
 }
 
+/// Test-only reference fixed-window scalar multiplication using the old secret-dependent
+/// conditional-add structure; used to compare against the constant-time implementation.
+fun ReferenceScalarMultJac(k: U256, base: JacPoint) -> JacPoint {
+	if k.IsZero() || base.z.IsZero() { return JacInfinity() }
+	let tbl: List[JacPoint] = [JacInfinity(), base]
+	var ti: I64 = 2
+	for ti < 16 {
+		tbl.Push(JacAdd(tbl[ti - 1], base))
+		ti += 1
+	}
+	var acc = JacInfinity()
+	var nibIdx: I64 = 63
+	for nibIdx >= 0 {
+		var d: I64 = 0
+		for d < 4 {
+			acc = JacDouble(acc)
+			d += 1
+		}
+		let bitLo = nibIdx * 4
+		let nib = (if k.GetBit(bitLo) { 1 as I64 } else { 0 as I64 }) + (if k.GetBit(bitLo + 1) { 2 as I64 } else { 0 as I64 }) + (if k.GetBit(bitLo + 2) { 4 as I64 } else { 0 as I64 }) + (if k.GetBit(bitLo + 3) { 8 as I64 } else { 0 as I64 })
+		if nib != 0 {
+			acc = JacAdd(acc, tbl[nib])
+		}
+		nibIdx -= 1
+	}
+	acc
+}
+
 @Test
 fun TestSm3VectorsAndStreaming(t: ^testing.Test) {
 	// GM/T 0004-2012 official vectors + empty input
@@ -748,7 +776,7 @@ fun TestSm2OfficialVectorsSignAndEncrypt(t: ^testing.Test) {
 
 @Test
 fun TestInvFieldGoodAndPkcs7Boundaries(t: ^testing.Test) {
-	// Field inverse (binary extended Euclid) and order inverse sanity: a * a^-1 == 1
+	// Field inverse (fixed Fermat exponentiation) and order inverse sanity: a * a^-1 == 1
 	let p = Sm2CurveP()
 	let n = Sm2CurveN()
 	let one = U256.One()
@@ -1023,4 +1051,133 @@ fun TestSm4GcmCryptoHelperParityAndVectors(t: ^testing.Test) {
 			tl += 1
 		}
 	}
+}
+
+@Test
+fun TestSm2ConstantTimeScalarMultParity(t: ^testing.Test) {
+	let g = JacFromAffine(Sm2CurveGx(), Sm2CurveGy())
+	let n = Sm2CurveN()
+	let nMinus1 = U256SubRaw(n, U256.One()).val
+	// Scalars covering zero leading, interior, and trailing 4-bit windows.
+	let scalars: List[U256] = [U256.Zero(), U256.One(), U256.FromWordsBe(0 as U64, 0 as U64, 0 as U64, 16 as U64), U256.FromWordsBe(0 as U64, 0 as U64, 0 as U64, 256 as U64), U256.FromWordsBe(0 as U64, 0 as U64, 1 as U64, 1 as U64), U256.FromWordsBe(0 as U64, 0 as U64, 0 as U64, 0x0123456789ABCDEF as U64), U256.FromWordsBe(0x1 as U64, 0 as U64, 0 as U64, 0 as U64), U256.FromWordsBe(0x0100000000000000 as U64, 0 as U64, 0 as U64, 0 as U64), nMinus1]
+	for k in scalars {
+		let fast = JacToAffine(ScalarMultJac(k, g))
+		let ref = JacToAffine(ReferenceScalarMultJac(k, g))
+		t.Assert(fast.infinity == ref.infinity, "constant-time scalar mult infinity mismatch")
+		if !fast.infinity && !ref.infinity {
+			t.Assert(fast.x.Eq(ref.x) && fast.y.Eq(ref.y), "constant-time scalar mult differs from reference")
+		}
+	}
+
+	// Explicit zero-window path checks:
+	// [2^248]G has zero high nibbles, a non-zero nibble 62, and 62 zero lower nibbles.
+	let kHigh = U256.FromWordsBe(0x0100000000000000 as U64, 0 as U64, 0 as U64, 0 as U64)
+	let fastHigh = JacToAffine(ScalarMultJac(kHigh, g))
+	var slow = g
+	var i: I64 = 0
+	for i < 248 {
+		slow = JacDouble(slow)
+		i += 1
+	}
+	let slowHigh = JacToAffine(slow)
+	t.Assert(fastHigh.infinity == slowHigh.infinity && !fastHigh.infinity, "[2^248]G infinity mismatch")
+	t.Assert(fastHigh.x.Eq(slowHigh.x) && fastHigh.y.Eq(slowHigh.y), "[2^248]G zero-window path mismatch")
+
+	// Zero scalar and [n]G must normalize to infinity through the constant-time path.
+	t.Assert(JacToAffine(ScalarMultJac(U256.Zero(), g)).infinity, "[0]G must be infinity")
+	t.Assert(JacToAffine(ScalarMultJac(n, g)).infinity, "[n]G must be infinity")
+}
+
+@Test
+fun TestSm2SecretZeroization(t: ^testing.Test) {
+	// U256.Zeroize clears every limb.
+	var scalar = U256.FromWordsBe(0x0123456789ABCDEF as U64, 0xFEDCBA9876543210 as U64, 0xAAAAAAAAAAAAAAAA as U64, 0x5555555555555555 as U64)
+	t.Assert(!scalar.IsZero(), "test scalar must start non-zero")
+	scalar.Zeroize()
+	t.Assert(scalar.IsZero(), "U256.Zeroize must clear all limbs")
+	t.Assert(IsAllZeroBytes(scalar.ToBeBytes()), "zeroized scalar bytes must all be zero")
+
+	// Byte-buffer zeroization helper (used for RNG output and shared-secret buffers).
+	let secretBuf = RepeatByte(0xA5 as U8, 48)
+	ZeroizeSensitiveBytes(secretBuf)
+	t.Assert(IsAllZeroBytes(secretBuf), "ZeroizeSensitiveBytes must clear all bytes")
+
+	// SM2 private key zeroization clears both d and stored public-key coordinates.
+	let dBytes = MustHex(t, "3945208f7b2144b13f36e38ac6d39f95889393692860b51a42fb81ef4df7c5b8")
+	var priv = match Sm2PrivateKey.FromBytes(dBytes) {
+		.Ok(k) => k
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	let pubBefore = priv.PublicKey()
+	t.Assert(!pubBefore.x.IsZero() && !pubBefore.y.IsZero(), "public key must start non-zero")
+	priv.Zeroize()
+	t.Assert(IsAllZeroBytes(priv.ToBytes()), "Sm2PrivateKey.Zeroize must clear d")
+	let pubAfter = priv.PublicKey()
+	t.Assert(pubAfter.x.IsZero() && pubAfter.y.IsZero(), "Sm2PrivateKey.Zeroize must clear public key coordinates")
+
+	// Temporary scalar k is zeroized on both signing and encryption core return paths.
+	let uid = Sm2DefaultUserId()
+	let msg = StringToBytes("message digest")
+	let e = match Sm2DigestMessage(uid, pubBefore, msg) {
+		.Ok(v) => v
+		.Err(err) => {
+			t.Fail(err)
+			return
+		}
+	}
+	let kBytes = MustHex(t, "59276e27d506861a16680f3ad9c02dccef3cc1fa3cdbe4ce6d54b80deac1bc21")
+	var kSign = match U256.FromBeBytes(kBytes) {
+		.Ok(v) => v
+		.Err(err) => {
+			t.Fail(err)
+			return
+		}
+	}
+	var privForSign = match Sm2PrivateKey.FromBytes(dBytes) {
+		.Ok(k) => k
+		.Err(err) => {
+			t.Fail(err)
+			return
+		}
+	}
+	let signRes = Sm2SignCore(privForSign, e, var kSign)
+	match signRes {
+		.Ok(_) => {}
+		.Err(err) => {
+			t.Fail(err)
+			return
+		}
+	}
+	t.Assert(kSign.IsZero(), "Sm2SignCore must zeroize temporary scalar k")
+
+	var kEnc = match U256.FromBeBytes(kBytes) {
+		.Ok(v) => v
+		.Err(err) => {
+			t.Fail(err)
+			return
+		}
+	}
+	let encRes = Sm2EncryptCore(pubBefore, StringToBytes("encryption standard"), var kEnc, .C1C3C2)
+	match encRes {
+		.Ok(_) => {}
+		.Err(err) => {
+			t.Fail(err)
+			return
+		}
+	}
+	t.Assert(kEnc.IsZero(), "Sm2EncryptCore must zeroize temporary scalar k")
+
+	// Caller-provided KAT nonce buffers are not mutated by the public WithK helpers.
+	let kInput = CloneBytes(kBytes)
+	let _sig2 = match privForSign.SignWithK(uid, msg, kInput) {
+		.Ok(v) => v
+		.Err(err) => {
+			t.Fail(err)
+			return
+		}
+	}
+	t.Assert(ConstantTimeEqual(kInput, kBytes), "SignWithK must not mutate caller kBytes")
 }
