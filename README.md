@@ -1,6 +1,6 @@
 # gm
 
-Pure-Lin Chinese National Cryptography (国密) library implementing **SM3**, **SM4**, and **SM2** with zero third-party dependencies and zero FFI (`[pure]`). It is pure Lin and depends only on the pure-Lin `lin-community/crypto` 0.1.6 package for GF(2^128)/GHASH helpers used by SM4-GCM.
+Pure-Lin Chinese National Cryptography (国密) library implementing **SM3**, **SM4**, and **SM2** with zero third-party dependencies and zero FFI (`[pure]`). It is pure Lin and depends only on the pure-Lin `lin-community/crypto` 0.1.7 package for GF(2^128)/GHASH helpers used by SM4-GCM.
 
 ## Features & Standards
 
@@ -16,7 +16,7 @@ Pure-Lin Chinese National Cryptography (国密) library implementing **SM3**, **
   - `Sm4EcbEncrypt` / `Sm4EcbDecrypt` (PKCS#7)
   - `Sm4CbcEncrypt` / `Sm4CbcDecrypt` (PKCS#7)
   - `Sm4CtrCrypt`
-  - **SM4-GCM AEAD (RFC 8998 / NIST SP 800-38D)**: `Sm4GcmSeal` / `Sm4GcmOpen` require a 12-byte nonce and emit/verify the full 16-byte tag; additive `Sm4GcmSealWithTagLen` / `Sm4GcmOpenWithTagLen` support truncated 12..16-byte tags, with branchless constant-time GHASH (table generation, GF(2^128) multiplication, and GHASH delegated to `lin-community/crypto` 0.1.6 `Gf128FromBytes` / `GfTableFromH` / `GhashTable` / `Gf128ToBytes`) and constant-time tag verification
+  - **SM4-GCM AEAD (RFC 8998 / NIST SP 800-38D)**: `Sm4GcmSeal` / `Sm4GcmOpen` require a 12-byte nonce and emit/verify the full 16-byte tag; additive `Sm4GcmSealWithTagLen` / `Sm4GcmOpenWithTagLen` support truncated 12..16-byte tags, with branchless constant-time GHASH (table generation, GF(2^128) multiplication, and GHASH delegated to `lin-community/crypto` 0.1.7 `Gf128FromBytes` / `GfTableFromH` / `GhashTable` / `Gf128ToBytes`) and constant-time tag verification
 - **SM2 (GM/T 0003-2012 / GB/T 32918-2016)** — `src/sm2.lin`
   - Fixed-width 256-bit unsigned modular arithmetic (`U256`) with fast Solinas prime reduction modulo `sm2p256v1` prime `p`
   - Jacobian projective point arithmetic (`sm2p256v1`), on-curve validation (`Sm2IsOnCurve`), uncompressed (`04||x||y`) & compressed (`02/03||x`) SEC1 point codecs
@@ -32,7 +32,7 @@ Add `gm` to your `lin.toml`:
 
 ```toml
 [dependencies]
-"lin-community/gm" = "0.1.5"
+"lin-community/gm" = "0.1.7"
 ```
 
 ## Quick Start
