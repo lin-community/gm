@@ -4,6 +4,8 @@
 //! HMAC-SM3 (RFC 2104), PBKDF2-HMAC-SM3 (RFC 8018), HKDF-SM3 (RFC 5869),
 //! constant-time byte comparison, and byte/hex conversion utilities.
 
+import std.crypto
+
 /// Converts the raw bytes of `s` into a `List[U8]`.
 pub fun StringToBytes(s: String) -> List[U8] {
 	let out: List[U8] = []
@@ -60,14 +62,7 @@ pub fun HexToBytes(hex: String) -> List[U8] ! String {
 
 /// Compares two byte lists in constant time with respect to their contents.
 pub fun ConstantTimeEqual(a: List[U8], b: List[U8]) -> Bool {
-	if a.Len() != b.Len() { return false }
-	var diff: U8 = 0 as U8
-	var i: I64 = 0
-	for i < a.Len() {
-		diff = diff | a[i] ^ b[i]
-		i += 1
-	}
-	diff == 0 as U8
+	crypto.ConstantTimeEq(a.AsSlice(), b.AsSlice())
 }
 
 fun ZeroBytes(n: I64) -> List[U8] {

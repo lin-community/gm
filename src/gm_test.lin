@@ -1048,9 +1048,9 @@ fun Sm4GcmExpectedTag(t: ^testing.Test, key: List[U8], nonce: List[U8], ct: List
 			return RepeatByte(0 as U8, 16)
 		}
 	}
-	let h = crypto.Gf128FromBytes(hBytes, 0)
-	let table = crypto.GfTableFromH(h)
-	let s = crypto.Gf128ToBytes(crypto.GhashTable(table, aad, ct))
+	let h = Gf128FromBytes(hBytes, 0)
+	let table = GfTableFromH(h)
+	let s = Gf128ToBytes(GhashTable(table, aad, ct))
 	let j0: List[U8] = []
 	for b in nonce {
 		j0.Push(b)
@@ -1077,7 +1077,7 @@ fun Sm4GcmExpectedTag(t: ^testing.Test, key: List[U8], nonce: List[U8], ct: List
 
 @Test
 fun TestSm4GcmCryptoHelperParityAndVectors(t: ^testing.Test) {
-	// RFC 8998 Appendix A.1 vector: SM4-GCM output matches crypto GF(2^128)/GHASH helpers bit-for-bit.
+	// RFC 8998 Appendix A.1 vector: SM4-GCM output matches GF(2^128)/GHASH helpers bit-for-bit.
 	let key = MustHex(t, "0123456789abcdeffedcba9876543210")
 	let nonce = MustHex(t, "00001234567800000000abcd")
 	let aad = MustHex(t, "feedfacedeadbeeffeedfacedeadbeefabaddad2")
@@ -1098,7 +1098,7 @@ fun TestSm4GcmCryptoHelperParityAndVectors(t: ^testing.Test) {
 	t.Equal(BytesToHex(tag), "83de3541e4c2b58177e065a9bf7b62ec")
 
 	// Length/AAD matrix including empty and partial 16-byte blocks; full and truncated tags
-	// must equal the tag derived from the exported crypto helpers and round-trip through Open.
+	// must equal the tag derived from the internal GF(2^128)/GHASH helpers and round-trip through Open.
 	let lengths: List[I64] = [0, 1, 7, 15, 16, 17, 31, 32, 33, 64]
 	for ptLen in lengths {
 		let p = RepeatByte(0x5a as U8, ptLen)

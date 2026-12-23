@@ -9,7 +9,7 @@
 //! selection and branchless Jacobian double/add; secret scalars and RNG buffers
 //! are zeroized after use. See README for the side-channel model and limitations.
 
-import crypto
+import std.crypto
 import std.rand
 
 /// 256-bit unsigned integer stored as four little-endian 64-bit limbs.
@@ -160,7 +160,7 @@ def U256 {
 
 @Inline(false)
 fun ZeroizeSensitiveBytes(buf: List[U8]) {
-	crypto.Zeroize(buf)
+	crypto.Zeroize(buf.AsSlice())
 }
 
 fun U256SelectMask(a: U256, b: U256, mask: U64) -> U256 {
@@ -332,32 +332,29 @@ fun FpDouble(a: U256) -> U256 {
 }
 
 fun FpMul(a: U256, b: U256) -> U256 {
-	let mask32: U64 = 0xFFFFFFFF as U64
-	let al: Array[U64, 8] = [a.w0 & mask32, a.w0 >> 32, a.w1 & mask32, a.w1 >> 32, a.w2 & mask32, a.w2 >> 32, a.w3 & mask32, a.w3 >> 32]
-	let bl: Array[U64, 8] = [b.w0 & mask32, b.w0 >> 32, b.w1 & mask32, b.w1 >> 32, b.w2 & mask32, b.w2 >> 32, b.w3 & mask32, b.w3 >> 32]
-	var prod: Array[U64, 16] = Array.Zero()
+	// 4x4 64-bit limb schoolbook multiplication using native Lin 0.21.0 U128 (16 muls vs 64).
+	let al: Array[U64, 4] = [a.w0, a.w1, a.w2, a.w3]
+	let bl: Array[U64, 4] = [b.w0, b.w1, b.w2, b.w3]
+	var prod: Array[U64, 8] = Array.Zero()
 
 	var i: I64 = 0
-	for i < 8 {
-		var carry: U64 = 0 as U64
+	for i < 4 {
+		let ai = al[i] as U128
+		var carry: U64 = 0u64
 		var j: I64 = 0
-		for j < 8 {
-			let sum = al[i] * bl[j] + prod[i + j] + carry
-			prod.Set(i + j, sum & mask32)
-			carry = sum >> 32
+		for j < 4 {
+			let sum = ai * bl[j] as U128 + prod[i + j] as U128 + carry as U128
+			prod.Set(i + j, sum.Low())
+			carry = sum.High()
 			j += 1
 		}
-		prod.Set(i + 8, carry)
+		prod.Set(i + 4, carry)
 		i += 1
 	}
 
 	// Fast Solinas reduction mod p = 2^256 - 2^224 - 2^96 + 2^64 - 1
-	var acc: Array[I64, 16] = Array.Zero()
-	i = 0
-	for i < 16 {
-		acc.Set(i, prod[i] as I64)
-		i += 1
-	}
+	let mask32: U64 = 0xFFFFFFFFu64
+	var acc: Array[I64, 16] = [(prod[0] & mask32) as I64, (prod[0] >> 32) as I64, (prod[1] & mask32) as I64, (prod[1] >> 32) as I64, (prod[2] & mask32) as I64, (prod[2] >> 32) as I64, (prod[3] & mask32) as I64, (prod[3] >> 32) as I64, (prod[4] & mask32) as I64, (prod[4] >> 32) as I64, (prod[5] & mask32) as I64, (prod[5] >> 32) as I64, (prod[6] & mask32) as I64, (prod[6] >> 32) as I64, (prod[7] & mask32) as I64, (prod[7] >> 32) as I64]
 
 	var k: I64 = 15
 	for k >= 8 {

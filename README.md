@@ -1,6 +1,6 @@
 # gm
 
-Pure-Lin Chinese National Cryptography (国密) library implementing **SM3**, **SM4**, and **SM2** with zero third-party dependencies and zero FFI (`[pure]`). It is pure Lin and depends only on the pure-Lin `lin-community/crypto` 0.1.7 package for GF(2^128)/GHASH helpers used by SM4-GCM.
+Pure-Lin Chinese National Cryptography (国密) library implementing **SM3**, **SM4**, and **SM2** with **zero third-party dependencies** and zero FFI (`[pure]`). It uses only the Lin 0.21.0 standard library (`std.crypto` for `ConstantTimeEq`/`Zeroize`, `std.rand` for OS CSPRNG).
 
 ## Features & Standards
 
@@ -16,9 +16,9 @@ Pure-Lin Chinese National Cryptography (国密) library implementing **SM3**, **
   - `Sm4EcbEncrypt` / `Sm4EcbDecrypt` (PKCS#7)
   - `Sm4CbcEncrypt` / `Sm4CbcDecrypt` (PKCS#7)
   - `Sm4CtrCrypt`
-  - **SM4-GCM AEAD (RFC 8998 / NIST SP 800-38D)**: `Sm4GcmSeal` / `Sm4GcmOpen` require a 12-byte nonce and emit/verify the full 16-byte tag; additive `Sm4GcmSealWithTagLen` / `Sm4GcmOpenWithTagLen` support truncated 12..16-byte tags, with branchless constant-time GHASH (table generation, GF(2^128) multiplication, and GHASH delegated to `lin-community/crypto` 0.1.7 `Gf128FromBytes` / `GfTableFromH` / `GhashTable` / `Gf128ToBytes`) and constant-time tag verification
+  - **SM4-GCM AEAD (RFC 8998 / NIST SP 800-38D)**: `Sm4GcmSeal` / `Sm4GcmOpen` require a 12-byte nonce and emit/verify the full 16-byte tag; additive `Sm4GcmSealWithTagLen` / `Sm4GcmOpenWithTagLen` support truncated 12..16-byte tags, with internal branchless constant-time GF(2^128)/GHASH (masked 4-bit Shoup table lookup) and constant-time tag verification (`std.crypto.ConstantTimeEq`)
 - **SM2 (GM/T 0003-2012 / GB/T 32918-2016)** — `src/sm2.lin`
-  - Fixed-width 256-bit unsigned modular arithmetic (`U256`) with fast Solinas prime reduction modulo `sm2p256v1` prime `p`
+  - Fixed-width 256-bit unsigned modular arithmetic (`U256`) using Lin 0.21.0 native `U128` 64×64→128-bit field multiplication (`FpMul`) with fast Solinas prime reduction modulo `sm2p256v1` prime `p`
   - Jacobian projective point arithmetic (`sm2p256v1`), on-curve validation (`Sm2IsOnCurve`), uncompressed (`04||x||y`) & compressed (`02/03||x`) SEC1 point codecs
   - `Sm2PrivateKey` (`GenerateKey` via `std.rand` OS CSPRNG, `FromBytes`, `ToBytes`, `PublicKey`, `Zeroize`) & `Sm2PublicKey`
   - Constant-time fixed-window scalar multiplication (branchless masked table selection and point double/add) and secret zeroization for private scalars, temporary nonces, and RNG/shared-secret buffers
@@ -32,7 +32,7 @@ Add `gm` to your `lin.toml`:
 
 ```toml
 [dependencies]
-"lin-community/gm" = "0.1.7"
+"lin-community/gm" = "0.2.0"
 ```
 
 ## Quick Start
@@ -67,37 +67,29 @@ let recovered = try priv.Decrypt(ct, .C1C3C2)
 
 ## Security Notes
 
+- **OSCCA compliance disclaimer**: This is an independent, pure-Lin open-source implementation of the published GM/T and GB/T algorithms. It has **not** been formally certified, audited, or approved by the Office of State Commercial Cryptography Administration (OSCCA / 国家密码管理局) under commercial cryptography compliance testing (商用密码产品认证). Do not use it where OSCCA-certified cryptographic modules are legally or regulatorily required.
 - **SM4-GCM nonce & tag length**: `Sm4GcmSeal` / `Sm4GcmOpen` enforce the canonical 12-byte SP 800-38D nonce and 16-byte tag (rejecting empty/other nonce lengths and truncated tags). Use `Sm4GcmSealWithTagLen` / `Sm4GcmOpenWithTagLen` only when a truncated 12..16-byte tag is required by a peer protocol.
 - **Byte/hex helpers (SH-2/SH-10)**: The local byte/hex helpers in `src/sm3.lin` duplicate the workspace `bytes` package; migration is blocked because `lin-community/bytes` is not yet published in the offline registry and path dependencies are not allowed.
 - **AEAD recommended**: Prefer `Sm4GcmSeal` / `Sm4GcmOpen` over unauthenticated modes (`Sm4Ecb*`, `Sm4Cbc*`, `Sm4CtrCrypt`). Never reuse a `(key, nonce)` pair under SM4-GCM or SM4-CTR.
 - **Deterministic helpers (`*WithK`)**: `Sm2SignWithK` and `Sm2EncryptWithK` are intended strictly for Known-Answer Testing (KAT). Reusing an ephemeral scalar `k` across two SM2 signatures exposes the private key. In production, always use `Sm2Sign` and `Sm2Encrypt`, which draw ephemeral randomness from `std.rand`.
 - **Constant-time considerations**: Tag/MAC checks (`ConstantTimeEqual`, `VerifyHmacSm3`, `Sm4GcmOpen`, `Sm2Decrypt`) and GHASH multiplication avoid secret-dependent branches. However, pure-Lin big-integer and table-based S-box operations are not formally audited against hardware microarchitectural side channels (cache-timing / power analysis).
 - **SM2 constant-time scalar multiplication**: `ScalarMultJac` uses a fixed 4-bit window with a fixed 64-window loop: nibbles are extracted with shifts/masks (no `GetBit` branch), each window unconditionally scans all 16 precomputed table entries with masked selection, and each window performs a branchless Jacobian double/add (masks blend point-at-infinity, doubling, and negation special cases). Field/order add/sub/mul/reduction avoid secret-dependent branches (`Add64C`/`Sub64B` use comparison casts, `FpMul` uses fixed-iteration Solinas carry propagation, `FnMontMul` uses branchless conditional subtraction), and `FpInv`/`FnInv` use fixed 256-round Fermat exponentiation instead of variable-time extended Euclid.
-- **SM2 secret zeroization**: `Sm2PrivateKey.Zeroize()` clears `d` and stored public-key coordinates in place. `Sm2SignCore`/`Sm2EncryptCore` zeroize temporary scalar `k` and derived secret intermediates (`d + 1` inverse, `r*d`, shared-secret `x2`/`y2`/`Z`/KDF mask) via deferred zeroization on all return paths; `Sm2RandomScalar` clears the raw OS CSPRNG buffer via `crypto.Zeroize`; `Sm2Decrypt` clears its private-key copy and shared-secret intermediates. Byte zeroization is wrapped in `@Inline(false)` `ZeroizeSensitiveBytes` to discourage dead-store elimination, and U256 zeroization clears all four limbs explicitly.
-- **Side-channel model and known limitations**: This package is pure Lin with no inline assembly, volatile memory barriers, OS secure-memory/`mlock`, or guaranteed non-elidable secret wiping. Compiler optimizations may still introduce branches, spill secrets to stack/registers, or optimize copies; GC/allocator moves and heap copies of `List[U8]`/`List[JacPoint]` tables are not controllable. Hardware microarchitectural channels (cache-timing on limb/table accesses, power/EM, fault injection) and the Lin runtime's memory management are out of scope and not formally audited. Public-input validation branches (`Sm2Verify`, DER/point/key range checks, and error paths for degenerate signatures/ciphertexts) remain and are not secret-dependent; callers should still treat signing/decryption error-return timing as observable. For high-assurance production use, prefer a vetted native cryptographic module or HSM.
+- **SM2 secret zeroization**: `Sm2PrivateKey.Zeroize()` clears `d` and stored public-key coordinates in place. `Sm2SignCore`/`Sm2EncryptCore` zeroize temporary scalar `k` and derived secret intermediates (`d + 1` inverse, `r*d`, shared-secret `x2`/`y2`/`Z`/KDF mask) via deferred zeroization on all return paths; `Sm2RandomScalar` clears the raw OS CSPRNG buffer via `std.crypto.Zeroize` (volatile byte stores); `Sm2Decrypt` clears its private-key copy and shared-secret intermediates. Byte zeroization is wrapped in `@Inline(false)` `ZeroizeSensitiveBytes`, and U256 zeroization clears all four limbs explicitly.
+- **Side-channel model and known limitations**: This package is pure Lin with no inline assembly, OS secure-memory/`mlock`, or guaranteed elimination-proof stack/register wiping. Compiler optimizations may still introduce branches, spill secrets to stack/registers, or copy values; GC/allocator moves and heap copies of `List[U8]`/`List[JacPoint]` tables are not controllable. Hardware microarchitectural channels (cache-timing on limb/table accesses, power/EM, fault injection) and the Lin runtime's memory management are out of scope and not formally audited. Public-input validation branches (`Sm2Verify`, DER/point/key range checks, and error paths for degenerate signatures/ciphertexts) remain and are not secret-dependent; callers should still treat signing/decryption error-return timing as observable. For high-assurance production use, prefer a vetted native cryptographic module or HSM.
 
 ## Verification & Testing
 
-Run all quality gates locally:
+Run all quality gates locally (Lin `>=0.21.0`):
 
 ```bash
-lin fmt --check
-lin check --deny-warnings
-lin test --no-cache
+lin fmt --check .
+lin check --deny-warnings .
+lin test --no-cache -v .
+lin test --no-cache --race -v .
+lin bench .
 ```
 
-Tests verify official vectors from GM/T 0004-2012 (SM3), GM/T 0002-2012 (SM4 1-round & 1,000,000-round), RFC 8998 Appendix A.1 (SM4-GCM), and GB/T 32918.5-2017 / GM/T 0003.5 (SM2 `ZA`, signing, and encryption), plus SM4-GCM length/AAD/truncated-tag parity against the exported `lin-community/crypto` GF(2^128)/GHASH helpers.
-
-## Testing & Benchmarks
-
-Run the offline test suite and benchmarks locally:
-
-```sh
-lin fmt --check
-lin check --deny-warnings
-lin test --no-cache
-lin bench
-```
+Tests verify official vectors from GM/T 0004-2012 (SM3), GM/T 0002-2012 (SM4 1-round & 1,000,000-round), RFC 8998 Appendix A.1 (SM4-GCM), and GB/T 32918.5-2017 / GM/T 0003.5 (SM2 `ZA`, signing, and encryption), plus SM4-GCM length/AAD/truncated-tag parity against the internal GF(2^128)/GHASH helpers.
 
 ## License
 
