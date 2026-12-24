@@ -1,0 +1,169 @@
+import std.crypto
+import std.rand
+
+struct JacPoint {
+	x: U256
+	y: U256
+	z: U256
+}
+
+struct AffinePoint {
+	x: U256
+	y: U256
+	infinity: Bool
+}
+
+fun JacInfinity() -> JacPoint {
+	JacPoint{ x: U256.One(); y: U256.One(); z: U256.Zero() }
+}
+
+fun JacFromAffine(x: U256, y: U256) -> JacPoint {
+	JacPoint{ x: x; y: y; z: U256.One() }
+}
+
+fun JacSelectMask(a: JacPoint, b: JacPoint, mask: U64) -> JacPoint {
+	JacPoint{
+		x: U256SelectMask(a.x, b.x, mask)
+		y: U256SelectMask(a.y, b.y, mask)
+		z: U256SelectMask(a.z, b.z, mask)
+	}
+}
+
+fun JacDouble(p: JacPoint) -> JacPoint {
+	// Short Weierstrass doubling for a = p - 3 (EFD dbl-2001-b), evaluated
+	// unconditionally and masked to infinity for invalid/point-at-infinity input.
+	let delta = FpSqr(p.z)
+	let gamma = FpSqr(p.y)
+	let beta = FpMul(p.x, gamma)
+	let xMinusD = FpSub(p.x, delta)
+	let xPlusD = FpAdd(p.x, delta)
+	let t1 = FpMul(xMinusD, xPlusD)
+	let alpha = FpAdd(FpDouble(t1), t1) // 3 * (x - z^2) * (x + z^2)
+
+	let beta4 = FpDouble(FpDouble(beta))
+	let beta8 = FpDouble(beta4)
+	let x3 = FpSub(FpSqr(alpha), beta8)
+
+	let yPlusZ = FpAdd(p.y, p.z)
+	let z3 = FpSub(FpSub(FpSqr(yPlusZ), gamma), delta)
+
+	let gammaSq8 = FpDouble(FpDouble(FpDouble(FpSqr(gamma))))
+	let y3 = FpSub(FpMul(alpha, FpSub(beta4, x3)), gammaSq8)
+
+	let res = JacPoint{ x: x3; y: y3; z: z3 }
+	let isInf = U256ZeroMask(p.z) | U256ZeroMask(p.y)
+	JacSelectMask(res, JacInfinity(), isInf)
+}
+
+fun JacAdd(p: JacPoint, q: JacPoint) -> JacPoint {
+	// Branchless Jacobian addition: compute the normal group-law result, then
+	// blend the infinity/doubling/negation special cases with bitwise masks.
+	let z1z1 = FpSqr(p.z)
+	let z2z2 = FpSqr(q.z)
+	let u1 = FpMul(p.x, z2z2)
+	let u2 = FpMul(q.x, z1z1)
+	let s1 = FpMul(p.y, FpMul(q.z, z2z2))
+	let s2 = FpMul(q.y, FpMul(p.z, z1z1))
+
+	let h = FpSub(u2, u1)
+	let r = FpSub(s2, s1)
+
+	let hh = FpSqr(h)
+	let hhh = FpMul(h, hh)
+	let v = FpMul(u1, hh)
+
+	let x3 = FpSub(FpSub(FpSqr(r), hhh), FpDouble(v))
+	let y3 = FpSub(FpMul(r, FpSub(v, x3)), FpMul(s1, hhh))
+	let z3 = FpMul(h, FpMul(p.z, q.z))
+
+	let norm = JacPoint{ x: x3; y: y3; z: z3 }
+	let hZero = U256ZeroMask(h)
+	let rZero = U256ZeroMask(r)
+	let pZero = U256ZeroMask(p.z)
+	let qZero = U256ZeroMask(q.z)
+	let dbl = JacDouble(p)
+	let inf = JacInfinity()
+	let hZeroRes = JacSelectMask(inf, dbl, rZero)
+	let res = JacSelectMask(norm, hZeroRes, hZero)
+	let resQ = JacSelectMask(res, p, qZero)
+	JacSelectMask(resQ, q, pZero)
+}
+
+fun JacToAffine(p: JacPoint) -> AffinePoint {
+	let zInv = FpInv(p.z)
+	let zInv2 = FpSqr(zInv)
+	let zInv3 = FpMul(zInv2, zInv)
+	let x = FpMul(p.x, zInv2)
+	let y = FpMul(p.y, zInv3)
+	let zZero = U256ZeroMask(p.z)
+	AffinePoint{
+		x: U256SelectMask(x, U256.Zero(), zZero)
+		y: U256SelectMask(y, U256.Zero(), zZero)
+		infinity: p.z.IsZero()
+	}
+}
+
+fun JacSelectTable(tbl: List[JacPoint], index: U64) -> JacPoint {
+	// Constant-time table lookup: scan all 16 entries and mask-select the match
+	// instead of indexing `tbl` with the secret nibble.
+	var out = tbl[0]
+	var i: I64 = 1
+	for i < 16 {
+		out = JacSelectMask(out, tbl[i], U64EqMask(i as U64, index))
+		i += 1
+	}
+	out
+}
+
+fun ScalarMultJac(k: U256, base: JacPoint) -> JacPoint {
+	// Fixed 4-bit window precomputation: table[i] = [i] * base for i in 0..15
+	let tbl: List[JacPoint] = [JacInfinity(), base]
+	var ti: I64 = 2
+	for ti < 16 {
+		tbl.Push(JacAdd(tbl[ti - 1], base))
+		ti += 1
+	}
+	var acc = JacInfinity()
+	var nibIdx: I64 = 63
+	for nibIdx >= 0 {
+		var d: I64 = 0
+		for d < 4 {
+			acc = JacDouble(acc)
+			d += 1
+		}
+		let bitLo = nibIdx * 4
+		let nib: U64 = U256BitU64(k, bitLo) | U256BitU64(k, bitLo + 1) << 1 | U256BitU64(k, bitLo + 2) << 2 | U256BitU64(k, bitLo + 3) << 3
+		// Unconditional masked table selection and point addition on every window;
+		// nib == 0 selects tbl[0] = infinity and JacAdd(acc, infinity) == acc.
+		let q = JacSelectTable(tbl, nib)
+		acc = JacAdd(acc, q)
+		nibIdx -= 1
+	}
+	acc
+}
+
+fun ScalarBaseMultAffine(k: U256) -> AffinePoint {
+	let g = JacFromAffine(Sm2CurveGx(), Sm2CurveGy())
+	JacToAffine(ScalarMultJac(k, g))
+}
+
+fun ScalarMultAffine(k: U256, x: U256, y: U256) -> AffinePoint {
+	let p = JacFromAffine(x, y)
+	JacToAffine(ScalarMultJac(k, p))
+}
+
+/// Returns `true` if `(x, y)` lies on `sm2p256v1` (`0 <= x, y < p` and `y^2 == x^3 + a*x + b (mod p)`).
+pub fun Sm2IsOnCurve(x: U256, y: U256) -> Bool {
+	let p = Sm2CurveP()
+	if x.Cmp(p) >= 0 || y.Cmp(p) >= 0 { return false }
+	let lhs = FpSqr(y)
+	let x2 = FpSqr(x)
+	let x3 = FpMul(x2, x)
+	let ax = FpMul(Sm2CurveA(), x)
+	let rhs = FpAdd(FpAdd(x3, ax), Sm2CurveB())
+	lhs.Eq(rhs)
+}
+
+// ===== Public & Private Keys =====
+
+/// Returns the default GM/T 0003-2012 SM2 user ID `"1234567812345678"` as raw bytes.

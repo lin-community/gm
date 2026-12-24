@@ -1,0 +1,562 @@
+//! GM/T 0003-2012 (GB/T 32918) SM2 elliptic curve cryptography over `sm2p256v1`.
+//!
+//! Includes fixed-width 256-bit modular arithmetic (`U256`), Jacobian projective
+//! elliptic curve operations, compressed/uncompressed point codecs, `ComputeZA`,
+//! digital signatures (GM/T 0003.2, raw `r||s` and ASN.1 DER), and public-key
+//! encryption/decryption (GM/T 0003.4, `C1C3C2` and legacy `C1C2C3`).
+//!
+//! Scalar multiplication uses a fixed 4-bit window with branchless masked table
+//! selection and branchless Jacobian double/add; secret scalars and RNG buffers
+//! are zeroized after use. See README for the side-channel model and limitations.
+
+import std.crypto
+import std.rand
+
+/// 256-bit unsigned integer stored as four little-endian 64-bit limbs.
+pub struct U256 {
+	w0: U64
+	w1: U64
+	w2: U64
+	w3: U64
+}
+
+struct AddCarryRes {
+	sum: U64
+	carry: U64
+}
+
+struct SubBorrowRes {
+	diff: U64
+	borrow: U64
+}
+
+fun Add64C(a: U64, b: U64, cin: U64) -> AddCarryRes {
+	let s1 = a + b
+	let c1 = (s1 < a) as U64
+	let s2 = s1 + cin
+	let c2 = (s2 < s1) as U64
+	AddCarryRes{ sum: s2; carry: c1 + c2 }
+}
+
+fun Sub64B(a: U64, b: U64, bin: U64) -> SubBorrowRes {
+	let d1 = a - b
+	let b1 = (a < b) as U64
+	let d2 = d1 - bin
+	let b2 = (d1 < bin) as U64
+	SubBorrowRes{ diff: d2; borrow: b1 + b2 }
+}
+
+def U256 {
+	/// Returns `0`.
+	pub fun Zero() -> U256 {
+		U256{
+			w0: 0 as U64
+			w1: 0 as U64
+			w2: 0 as U64
+			w3: 0 as U64
+		}
+	}
+
+	/// Returns `1`.
+
+	pub fun One() -> U256 {
+		U256{
+			w0: 1 as U64
+			w1: 0 as U64
+			w2: 0 as U64
+			w3: 0 as U64
+		}
+	}
+
+	/// Constructs a `U256` from four big-endian 64-bit words `(w3, w2, w1, w0)`.
+
+	pub fun FromWordsBe(hi3: U64, hi2: U64, lo1: U64, lo0: U64) -> U256 {
+		U256{
+			w0: lo0
+			w1: lo1
+			w2: hi2
+			w3: hi3
+		}
+	}
+
+	/// Decodes a 32-byte big-endian byte list into a `U256`.
+
+	pub fun FromBeBytes(bytes: List[U8]) -> U256 ! String {
+		if bytes.Len() != 32 { return .Err("u256: expected 32 bytes") }
+		.Ok(U256{
+			w3: ReadBeU64(bytes, 0)
+			w2: ReadBeU64(bytes, 8)
+			w1: ReadBeU64(bytes, 16)
+			w0: ReadBeU64(bytes, 24)
+		})
+	}
+
+	/// Encodes this `U256` as 32 big-endian bytes.
+
+	pub fun ToBeBytes(self) -> List[U8] {
+		let out: List[U8] = []
+		PushBeU64(out, self.w3)
+		PushBeU64(out, self.w2)
+		PushBeU64(out, self.w1)
+		PushBeU64(out, self.w0)
+		out
+	}
+
+	/// Returns `true` if `self == 0`.
+
+	pub fun IsZero(self) -> Bool {
+		self.w0 | self.w1 | self.w2 | self.w3 == 0 as U64
+	}
+
+	/// Returns `true` if `self` is odd.
+
+	pub fun IsOdd(self) -> Bool {
+		self.w0 & 1 as U64 != 0 as U64
+	}
+
+	/// Returns `true` if `self == other`.
+
+	pub fun Eq(self, other: U256) -> Bool {
+		self.w0 == other.w0 && self.w1 == other.w1 && self.w2 == other.w2 && self.w3 == other.w3
+	}
+
+	/// Compares `self` and `other`, returning `-1`, `0`, or `1`.
+
+	pub fun Cmp(self, other: U256) -> I64 {
+		if self.w3 != other.w3 { return if self.w3 < other.w3 { -1 } else { 1 } }
+		if self.w2 != other.w2 { return if self.w2 < other.w2 { -1 } else { 1 } }
+		if self.w1 != other.w1 { return if self.w1 < other.w1 { -1 } else { 1 } }
+		if self.w0 != other.w0 { return if self.w0 < other.w0 { -1 } else { 1 } }
+		0
+	}
+
+	/// Returns bit `idx` (`0` = LSB, `255` = MSB).
+
+	pub fun GetBit(self, idx: I64) -> Bool {
+		if idx < 0 || idx >= 256 { return false }
+		let limb = idx / 64
+		let bit = (idx % 64) as U64
+		let w = if limb == 0 {
+			self.w0
+		} else if limb == 1 {
+			self.w1
+		} else if limb == 2 {
+			self.w2
+		} else {
+			self.w3
+		}
+		w >> bit & 1 as U64 != 0 as U64
+	}
+
+	/// Overwrites all four limbs with zero.
+	@Inline(false)
+	pub fun Zeroize(var self) {
+		self.w0 = 0 as U64
+		self.w1 = 0 as U64
+		self.w2 = 0 as U64
+		self.w3 = 0 as U64
+	}
+}
+
+@Inline(false)
+fun ZeroizeSensitiveBytes(buf: List[U8]) {
+	crypto.Zeroize(buf.AsSlice())
+}
+
+fun U256SelectMask(a: U256, b: U256, mask: U64) -> U256 {
+	U256{
+		w0: a.w0 ^ mask & (a.w0 ^ b.w0)
+		w1: a.w1 ^ mask & (a.w1 ^ b.w1)
+		w2: a.w2 ^ mask & (a.w2 ^ b.w2)
+		w3: a.w3 ^ mask & (a.w3 ^ b.w3)
+	}
+}
+
+fun U64Mask(bit: U64) -> U64 {
+	let zero: U64 = 0 as U64
+	zero - (bit & 1 as U64)
+}
+
+fun U64EqMask(a: U64, b: U64) -> U64 {
+	let zero: U64 = 0 as U64
+	let x = a ^ b
+	let nz = (x | zero - x) >> 63
+	U64Mask(nz ^ 1 as U64)
+}
+
+fun U256ZeroMask(a: U256) -> U64 {
+	let zero: U64 = 0 as U64
+	let v = a.w0 | a.w1 | a.w2 | a.w3
+	let nz = (v | zero - v) >> 63
+	U64Mask(nz ^ 1 as U64)
+}
+
+fun U256BitU64(a: U256, idx: I64) -> U64 {
+	let limb = idx / 64
+	let bit = (idx % 64) as U64
+	let w = if limb == 0 {
+		a.w0
+	} else if limb == 1 {
+		a.w1
+	} else if limb == 2 {
+		a.w2
+	} else {
+		a.w3
+	}
+	w >> bit & 1 as U64
+}
+
+fun U256BitMask(a: U256, idx: I64) -> U64 {
+	U64Mask(U256BitU64(a, idx))
+}
+
+struct U256Carry {
+	val: U256
+	carry: U64
+}
+
+fun U256AddRaw(a: U256, b: U256) -> U256Carry {
+	let r0 = Add64C(a.w0, b.w0, 0 as U64)
+	let r1 = Add64C(a.w1, b.w1, r0.carry)
+	let r2 = Add64C(a.w2, b.w2, r1.carry)
+	let r3 = Add64C(a.w3, b.w3, r2.carry)
+	U256Carry{
+		val: U256{
+			w0: r0.sum
+			w1: r1.sum
+			w2: r2.sum
+			w3: r3.sum
+		}
+		carry: r3.carry
+	}
+}
+
+fun U256SubRaw(a: U256, b: U256) -> U256Carry {
+	let r0 = Sub64B(a.w0, b.w0, 0 as U64)
+	let r1 = Sub64B(a.w1, b.w1, r0.borrow)
+	let r2 = Sub64B(a.w2, b.w2, r1.borrow)
+	let r3 = Sub64B(a.w3, b.w3, r2.borrow)
+	U256Carry{
+		val: U256{
+			w0: r0.diff
+			w1: r1.diff
+			w2: r2.diff
+			w3: r3.diff
+		}
+		carry: r3.borrow
+	}
+}
+
+fun U256Mod(a: U256, m: U256) -> U256 {
+	let sub = U256SubRaw(a, m)
+	let zero: U64 = 0 as U64
+	let mask = zero - (sub.carry & 1 as U64)
+	U256SelectMask(sub.val, a, mask)
+}
+
+fun U256AddMod(a: U256, b: U256, m: U256) -> U256 {
+	let r = U256AddRaw(a, b)
+	let sub = U256SubRaw(r.val, m)
+	let zero: U64 = 0 as U64
+	let cond = r.carry | sub.carry ^ 1 as U64
+	let mask = zero - (cond & 1 as U64)
+	U256SelectMask(r.val, sub.val, mask)
+}
+
+fun U256SubMod(a: U256, b: U256, m: U256) -> U256 {
+	let r = U256SubRaw(a, b)
+	let add = U256AddRaw(r.val, m)
+	let zero: U64 = 0 as U64
+	let mask = zero - (r.carry & 1 as U64)
+	U256SelectMask(r.val, add.val, mask)
+}
+
+fun U256FromBeBytesAt(bytes: List[U8], off: I64) -> U256 {
+	U256{
+		w3: ReadBeU64(bytes, off)
+		w2: ReadBeU64(bytes, off + 8)
+		w1: ReadBeU64(bytes, off + 16)
+		w0: ReadBeU64(bytes, off + 24)
+	}
+}
+
+// ===== sm2p256v1 Domain Parameters (GM/T 0003.5-2012) =====
+
+/// Prime field modulus `p` of `sm2p256v1`.
+pub fun Sm2CurveP() -> U256 {
+	U256.FromWordsBe(0xFFFFFFFEFFFFFFFF as U64, 0xFFFFFFFFFFFFFFFF as U64, 0xFFFFFFFF00000000 as U64, 0xFFFFFFFFFFFFFFFF as U64)
+}
+
+/// Curve parameter `a = p - 3` of `sm2p256v1`.
+pub fun Sm2CurveA() -> U256 {
+	U256.FromWordsBe(0xFFFFFFFEFFFFFFFF as U64, 0xFFFFFFFFFFFFFFFF as U64, 0xFFFFFFFF00000000 as U64, 0xFFFFFFFFFFFFFFFC as U64)
+}
+
+/// Curve parameter `b` of `sm2p256v1`.
+pub fun Sm2CurveB() -> U256 {
+	U256.FromWordsBe(0x28E9FA9E9D9F5E34 as U64, 0x4D5A9E4BCF6509A7 as U64, 0xF39789F515AB8F92 as U64, 0xDDBCBD414D940E93 as U64)
+}
+
+/// Base point order `n` of `sm2p256v1`.
+pub fun Sm2CurveN() -> U256 {
+	U256.FromWordsBe(0xFFFFFFFEFFFFFFFF as U64, 0xFFFFFFFFFFFFFFFF as U64, 0x7203DF6B21C6052B as U64, 0x53BBF40939D54123 as U64)
+}
+
+/// Base point `G` affine x-coordinate.
+pub fun Sm2CurveGx() -> U256 {
+	U256.FromWordsBe(0x32C4AE2C1F198119 as U64, 0x5F9904466A39C994 as U64, 0x8FE30BBFF2660BE1 as U64, 0x715A4589334C74C7 as U64)
+}
+
+/// Base point `G` affine y-coordinate.
+pub fun Sm2CurveGy() -> U256 {
+	U256.FromWordsBe(0xBC3736A2F4F6779C as U64, 0x59BDCEE36B692153 as U64, 0xD0A9877CC62A4740 as U64, 0x02DF32E52139F0A0 as U64)
+}
+
+// ===== Field Arithmetic Modulo p =====
+
+fun FpAdd(a: U256, b: U256) -> U256 {
+	U256AddMod(a, b, Sm2CurveP())
+}
+
+fun FpSub(a: U256, b: U256) -> U256 {
+	U256SubMod(a, b, Sm2CurveP())
+}
+
+fun FpNeg(a: U256) -> U256 {
+	let neg = U256SubRaw(Sm2CurveP(), a).val
+	U256SelectMask(neg, U256.Zero(), U256ZeroMask(a))
+}
+
+fun FpDouble(a: U256) -> U256 {
+	FpAdd(a, a)
+}
+
+fun FpMul(a: U256, b: U256) -> U256 {
+	// 4x4 64-bit limb schoolbook multiplication using native Lin 0.21.0 U128 (16 muls vs 64).
+	let al: Array[U64, 4] = [a.w0, a.w1, a.w2, a.w3]
+	let bl: Array[U64, 4] = [b.w0, b.w1, b.w2, b.w3]
+	var prod: Array[U64, 8] = Array.Zero()
+
+	var i: I64 = 0
+	for i < 4 {
+		let ai = al[i] as U128
+		var carry: U64 = 0u64
+		var j: I64 = 0
+		for j < 4 {
+			let sum = ai * bl[j] as U128 + prod[i + j] as U128 + carry as U128
+			prod.Set(i + j, sum.Low())
+			carry = sum.High()
+			j += 1
+		}
+		prod.Set(i + 4, carry)
+		i += 1
+	}
+
+	// Fast Solinas reduction mod p = 2^256 - 2^224 - 2^96 + 2^64 - 1
+	let mask32: U64 = 0xFFFFFFFFu64
+	var acc: Array[I64, 16] = [(prod[0] & mask32) as I64, (prod[0] >> 32) as I64, (prod[1] & mask32) as I64, (prod[1] >> 32) as I64, (prod[2] & mask32) as I64, (prod[2] >> 32) as I64, (prod[3] & mask32) as I64, (prod[3] >> 32) as I64, (prod[4] & mask32) as I64, (prod[4] >> 32) as I64, (prod[5] & mask32) as I64, (prod[5] >> 32) as I64, (prod[6] & mask32) as I64, (prod[6] >> 32) as I64, (prod[7] & mask32) as I64, (prod[7] >> 32) as I64]
+
+	var k: I64 = 15
+	for k >= 8 {
+		let v = acc[k]
+		acc.Set(k, 0)
+		acc.Set(k - 1, acc[k - 1] + v)
+		acc.Set(k - 5, acc[k - 5] + v)
+		acc.Set(k - 6, acc[k - 6] - v)
+		acc.Set(k - 8, acc[k - 8] + v)
+		k -= 1
+	}
+
+	var sc: I64 = 0
+	i = 0
+	for i < 8 {
+		let s = acc[i] + sc
+		let lo = s & 0xFFFFFFFF
+		acc.Set(i, lo)
+		sc = s >> 32
+		i += 1
+	}
+
+	// Fixed-iteration Solinas carry propagation (additional iterations are no-ops once sc == 0).
+	var iter: I64 = 0
+	for iter < 4 {
+		let v = sc
+		sc = 0
+		acc.Set(7, acc[7] + v)
+		acc.Set(3, acc[3] + v)
+		acc.Set(2, acc[2] - v)
+		acc.Set(0, acc[0] + v)
+		i = 0
+		for i < 8 {
+			let s = acc[i] + sc
+			let lo = s & 0xFFFFFFFF
+			acc.Set(i, lo)
+			sc = s >> 32
+			i += 1
+		}
+		iter += 1
+	}
+
+	let res = U256{
+		w0: acc[0] as U64 | acc[1] as U64 << 32
+		w1: acc[2] as U64 | acc[3] as U64 << 32
+		w2: acc[4] as U64 | acc[5] as U64 << 32
+		w3: acc[6] as U64 | acc[7] as U64 << 32
+	}
+	U256Mod(res, Sm2CurveP())
+}
+
+fun FpSqr(a: U256) -> U256 {
+	FpMul(a, a)
+}
+
+fun FpPow(base: U256, exp: U256) -> U256 {
+	var res = U256.One()
+	var b = base
+	var i: I64 = 0
+	for i < 256 {
+		let mask = U256BitMask(exp, i)
+		res = U256SelectMask(res, FpMul(res, b), mask)
+		b = FpSqr(b)
+		i += 1
+	}
+	res
+}
+
+fun FpInv(a: U256) -> U256 {
+	// Fermat inversion: a^(p - 2) mod p in a fixed 256-iteration square-and-multiply loop.
+	let pMinus2 = U256.FromWordsBe(0xFFFFFFFEFFFFFFFF as U64, 0xFFFFFFFFFFFFFFFF as U64, 0xFFFFFFFF00000000 as U64, 0xFFFFFFFFFFFFFFFD as U64)
+	FpPow(a, pMinus2)
+}
+
+fun FpSqrt(a: U256) -> U256 ! String {
+	// p == 3 (mod 4), so sqrt(a) = a^((p + 1) / 4) mod p if a is a quadratic residue.
+	let exp = U256.FromWordsBe(0x3FFFFFFFBFFFFFFF as U64, 0xFFFFFFFFFFFFFFFF as U64, 0xFFFFFFFFC0000000 as U64, 0x4000000000000000 as U64)
+	let y = FpPow(a, exp)
+	if !FpSqr(y).Eq(a) { return .Err("sm2: field element has no square root") }
+	.Ok(y)
+}
+
+// ===== Scalar Arithmetic Modulo n =====
+
+fun FnAdd(a: U256, b: U256) -> U256 {
+	let n = Sm2CurveN()
+	U256AddMod(U256Mod(a, n), U256Mod(b, n), n)
+}
+
+fun FnSub(a: U256, b: U256) -> U256 {
+	let n = Sm2CurveN()
+	U256SubMod(U256Mod(a, n), U256Mod(b, n), n)
+}
+
+// -n^{-1} mod 2^32 for SM2 order n (low 32-bit limb 0x39D54123)
+const SM2_N0_INV: U64 = 0x72350975 as U64
+
+fun U256FromLimbs32(limbs: Array[U64, 8]) -> U256 {
+	let mask32: U64 = 0xFFFFFFFF as U64
+	U256{
+		w0: limbs[0] & mask32 | limbs[1] << 32
+		w1: limbs[2] & mask32 | limbs[3] << 32
+		w2: limbs[4] & mask32 | limbs[5] << 32
+		w3: limbs[6] & mask32 | limbs[7] << 32
+	}
+}
+
+/// 2^512 mod n (Montgomery R^2 for R = 2^256) on sm2p256v1 order n.
+fun Sm2FnR2() -> U256 {
+	U256.FromWordsBe(0x1eb5e412a22b3d3b as U64, 0x620fc84c3affe0d4 as U64, 0x3464504ade6fa2fa as U64, 0x901192af7c114f20 as U64)
+}
+
+/// CIOS Montgomery multiplication modulo SM2 order n with 32-bit limbs (R = 2^256).
+fun FnMontMul(a: U256, b: U256) -> U256 {
+	let mask32: U64 = 0xFFFFFFFF as U64
+	let al: Array[U64, 8] = [a.w0 & mask32, a.w0 >> 32, a.w1 & mask32, a.w1 >> 32, a.w2 & mask32, a.w2 >> 32, a.w3 & mask32, a.w3 >> 32]
+	let bl: Array[U64, 8] = [b.w0 & mask32, b.w0 >> 32, b.w1 & mask32, b.w1 >> 32, b.w2 & mask32, b.w2 >> 32, b.w3 & mask32, b.w3 >> 32]
+	// n limbs (little-endian 32-bit): GM/T 0003.5-2012 sm2p256v1 base point order
+	let nl: Array[U64, 8] = [0x39d54123 as U64, 0x53bbf409 as U64, 0x21c6052b as U64, 0x7203df6b as U64, 0xffffffff as U64, 0xffffffff as U64, 0xffffffff as U64, 0xfffffffe as U64]
+	var t: Array[U64, 10] = Array.Zero()
+	var i: I64 = 0
+	for i < 8 {
+		var carry: U64 = 0 as U64
+		var j: I64 = 0
+		for j < 8 {
+			let s = t[j] + al[i] * bl[j] + carry
+			t.Set(j, s & mask32)
+			carry = s >> 32
+			j += 1
+		}
+		let s8 = t[8] + carry
+		t.Set(8, s8 & mask32)
+		t.Set(9, t[9] + (s8 >> 32))
+		let m = t[0] * SM2_N0_INV & mask32
+		carry = 0 as U64
+		j = 0
+		for j < 8 {
+			let s = t[j] + m * nl[j] + carry
+			t.Set(j, s & mask32)
+			carry = s >> 32
+			j += 1
+		}
+		let s8b = t[8] + carry
+		t.Set(8, s8b & mask32)
+		t.Set(9, t[9] + (s8b >> 32))
+		// shift right by one 32-bit limb
+		j = 0
+		for j < 8 {
+			t.Set(j, t[j + 1])
+			j += 1
+		}
+		t.Set(8, t[9])
+		t.Set(9, 0 as U64)
+		i += 1
+	}
+
+	// Branchless conditional subtraction of n: result < 2n
+	var low: Array[U64, 8] = Array.Zero()
+	i = 0
+	for i < 8 {
+		low.Set(i, t[i])
+		i += 1
+	}
+	let lowVal = U256FromLimbs32(low)
+	let subRes = U256SubRaw(lowVal, Sm2CurveN())
+	let borrow = subRes.carry
+	let zero: U64 = 0 as U64
+	let t8nz = (t[8] | zero - t[8]) >> 63
+	let subtract = t8nz | borrow ^ 1 as U64
+	let mask = zero - (subtract & 1 as U64)
+	U256SelectMask(lowVal, subRes.val, mask)
+}
+
+fun FnMul(aIn: U256, bIn: U256) -> U256 {
+	let n = Sm2CurveN()
+	let a = U256Mod(aIn, n)
+	let b = U256Mod(bIn, n)
+	let r2 = Sm2FnR2()
+	let ar = FnMontMul(a, r2)
+	let br = FnMontMul(b, r2)
+	let prod = FnMontMul(ar, br)
+	FnMontMul(prod, U256.One())
+}
+
+fun FnPow(base: U256, exp: U256) -> U256 {
+	let n = Sm2CurveN()
+	var res = U256.One()
+	var b = U256Mod(base, n)
+	var i: I64 = 0
+	for i < 256 {
+		let mask = U256BitMask(exp, i)
+		res = U256SelectMask(res, FnMul(res, b), mask)
+		b = FnMul(b, b)
+		i += 1
+	}
+	res
+}
+
+fun FnInv(a: U256) -> U256 {
+	// Fermat inversion modulo n: a^(n - 2) mod n in a fixed 256-iteration loop.
+	let nMinus2 = U256.FromWordsBe(0xFFFFFFFEFFFFFFFF as U64, 0xFFFFFFFFFFFFFFFF as U64, 0x7203DF6B21C6052B as U64, 0x53BBF40939D54121 as U64)
+	FnPow(a, nMinus2)
+}
+
+// ===== Jacobian Projective Point Arithmetic on sm2p256v1 =====

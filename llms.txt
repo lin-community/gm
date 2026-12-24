@@ -1,0 +1,123 @@
+# Lin Programming Language — LLM Reference (lin 0.21.0)
+
+> Auto-generated directly from the compiler's embedded prelude SSOT and source ASTs (`lin doc --format llms`).
+
+## Syntax & Anti-Hallucination Quick Reference
+- **Declarations**: `fun Name(a: I64, b: String) -> I64 { ... }`, `let x = 1` (immutable), `var y = 2` (mutable), `const N = 10`. Visibility: `pub`, `internal`, or private by default. No `fn`, `mut`, `:=`, or mandatory semicolons.
+- **Methods & Traits**: `def Point { pub fun Len(self) -> F64 { ... }; pub fun Move(var self, dx: F64) { ... } }` and `def Point: ToString { ... }` (use `def`, NOT `impl`).
+- **Types & Generics**: `I8/I16/I32/I64/I128/ISize`, `U8/U16/U32/U64/U128/USize`, `F16/F32/F64`, `Bool`, `Char`, `String`, `Unit` (`F16`/`I128`/`U128` are non-FFI-safe across `@Extern`/`@Export`). Generics use brackets: `List[T]`, `Map[K, V]`, `Set[T]`, `?T` (`Option[T]`), `T ! E` (`Result[T, E]`), `^T` (heap ref), `*T` (unsafe raw ptr).
+- **Literals & Strings**: list `[1, 2]`, map `["k": 1]`, empty map `[:]`, struct `Point{ x: 1; y: 2 }` (separate inline fields with `;` or newlines, NOT `,`), byte literal `b'a'`, string interpolation `"hi ${name}"`, multiline indent-stripped `"""..."""` (content begins on next line), and raw strings `#"no "escape""#` / `#"""..."""#`.
+- **Control Flow**: `if cond { ... } else { ... }`, `if let .Some(v) = opt { ... }`, `for x in xs { ... }`, `for cond { ... }` (NO `while` keyword), `match v { .Ok(x) => x; .Err(e) => ... }`, `defer { ... }`.
+- **Error Handling**: `Result[T, E]` is written `T ! E` with `.Ok(v)` / `.Err(e)`. Propagate errors with prefix `try expr` (NOT postfix `?`). Coalesce `?T` with `opt ?? fallback`.
+- **Concurrency**: `let tk = spawn { ... }; tk.Join()`, `Channel[T].New(cap)` (`ch <- v`, `<-ch`), `Mutex[T].New(init)` (`.With[R]((st) => ...)` / `.Get()` / `.Set(v)`).
+- **Attributes & Testing**: `@Test fun TestFoo(t: ^testing.Test)`, `@Bench fun BenchFoo(b: ^testing.Bench)`, `@Derive(.Ord, .ToString)`, `@When(BuildTarget.OS == .Windows)`, `@file:When(...)`, `@Embed("file")`, `@Extern("sym", abi: "c")`.
+- **Machine-Readable CLI**: `lin check --format json`, `lin build --format json`, `lin test --format json`, `lin inspect --format json`, `lin targets --format json`, `lin doc --format llms`, `lin mcp`.
+
+## Module `src`
+Structured error types and `*Checked` wrappers for `gm`.
+- `pub enum GmErrorKind { InvalidKey InvalidCiphertext InvalidSignature InvalidInput AuthFailed }`
+- `pub fun GmErrorKind.ToString(self) -> String`
+- `pub struct GmError { pub kind: GmErrorKind pub message: String }`
+- `pub fun GmError.New(kind: GmErrorKind, message: String) -> GmError`
+- `pub fun GmError.ToString(self) -> String`
+- `pub fun Sm4GcmSealChecked(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> Result[List[U8],GmError]` — Seals plaintext under SM4-GCM returning a structured `GmError`.
+- `pub fun Sm4GcmOpenChecked(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> Result[List[U8],GmError]` — Opens SM4-GCM ciphertext returning a structured `GmError`.
+- `pub fun Sm2SignChecked(privKey: Sm2PrivateKey, userId: List[U8], msg: List[U8]) -> Result[Sm2Signature,GmError]` — Signs `msg` with SM2 returning a structured `GmError`.
+- `pub fun ComputeZA(userId: List[U8], pubKey: Sm2PublicKey) -> Result[List[U8],String]`
+- `pub fun Sm2SignWithK(privKey: Sm2PrivateKey, userId: List[U8], msg: List[U8], kBytes: List[U8]) -> Result[Sm2Signature,String]` — Deterministically signs `msg` with `userId` and explicit 32-byte nonce `kBytes` (GM/T 0003.2).
+- `pub fun Sm2Sign(privKey: Sm2PrivateKey, userId: List[U8], msg: List[U8]) -> Result[Sm2Signature,String]` — Signs `msg` with `userId` using OS CSPRNG randomness (GM/T 0003.2).
+- `pub fun Sm2Verify(pubKey: Sm2PublicKey, userId: List[U8], msg: List[U8], sig: Sm2Signature) -> Bool` — Verifies an SM2 signature over `msg` with `userId` (GM/T 0003.2).
+- `pub fun Sm2Kdf(z: List[U8], klen: I64) -> List[U8]` — GM/T 0003.4 SM3-based Key Derivation Function (`KDF(Z, klen)`).
+- `pub fun Sm2EncryptWithK(pubKey: Sm2PublicKey, plaintext: List[U8], kBytes: List[U8], mode: Sm2CipherMode) -> Result[List[U8],String]` — Deterministically encrypts `plaintext` with an explicit 32-byte nonce `kBytes` (GM/T 0003.4).
+- `pub fun Sm2Encrypt(pubKey: Sm2PublicKey, plaintext: List[U8], mode: Sm2CipherMode) -> Result[List[U8],String]` — Encrypts `plaintext` for `pubKey` using OS CSPRNG randomness (GM/T 0003.4).
+- `pub fun Sm2Decrypt(privKey: Sm2PrivateKey, ciphertext: List[U8], mode: Sm2CipherMode) -> Result[List[U8],String]` — Decrypts an SM2 ciphertext (supports both uncompressed 65-byte and compressed 33-byte `C1`).
+- `pub fun Sm2IsOnCurve(x: U256, y: U256) -> Bool` — Returns `true` if `(x, y)` lies on `sm2p256v1` (`0 <= x, y < p` and `y^2 == x^3 + a*x + b (mod p)`).
+- `pub struct U256 { /* private fields */ }` — 256-bit unsigned integer stored as four little-endian 64-bit limbs.
+- `pub fun U256.Zero() -> U256` — Returns `0`.
+- `pub fun U256.One() -> U256` — Returns `1`.
+- `pub fun U256.FromWordsBe(hi3: U64, hi2: U64, lo1: U64, lo0: U64) -> U256` — Constructs a `U256` from four big-endian 64-bit words `(w3, w2, w1, w0)`.
+- `pub fun U256.FromBeBytes(bytes: List[U8]) -> Result[U256,String]` — Decodes a 32-byte big-endian byte list into a `U256`.
+- `pub fun U256.ToBeBytes(self) -> List[U8]` — Encodes this `U256` as 32 big-endian bytes.
+- `pub fun U256.IsZero(self) -> Bool` — Returns `true` if `self == 0`.
+- `pub fun U256.IsOdd(self) -> Bool` — Returns `true` if `self` is odd.
+- `pub fun U256.Eq(self, other: U256) -> Bool` — Returns `true` if `self == other`.
+- `pub fun U256.Cmp(self, other: U256) -> I64` — Compares `self` and `other`, returning `-1`, `0`, or `1`.
+- `pub fun U256.GetBit(self, idx: I64) -> Bool` — Returns bit `idx` (`0` = LSB, `255` = MSB).
+- `pub fun U256.Zeroize(var self)` — Overwrites all four limbs with zero.
+- `pub fun Sm2CurveP() -> U256` — Prime field modulus `p` of `sm2p256v1`.
+- `pub fun Sm2CurveA() -> U256` — Curve parameter `a = p - 3` of `sm2p256v1`.
+- `pub fun Sm2CurveB() -> U256` — Curve parameter `b` of `sm2p256v1`.
+- `pub fun Sm2CurveN() -> U256` — Base point order `n` of `sm2p256v1`.
+- `pub fun Sm2CurveGx() -> U256` — Base point `G` affine x-coordinate.
+- `pub fun Sm2CurveGy() -> U256` — Base point `G` affine y-coordinate.
+- `pub fun Sm2DefaultUserId() -> List[U8]`
+- `pub struct Sm2PublicKey { /* private fields */ }` — SM2 public key represented by affine curve coordinates `(x, y)`.
+- `pub struct Sm2PrivateKey { /* private fields */ }` — SM2 private key scalar `d` paired with its derived public key `P = [d]G`.
+- `pub struct Sm2Signature { /* private fields */ }` — SM2 digital signature `(r, s)`.
+- `pub enum Sm2CipherMode { C1C3C2 C1C2C3 }` — Ciphertext layout for SM2 public-key encryption.
+- `pub fun Sm2PublicKey.FromBytes(bytes: List[U8]) -> Result[Sm2PublicKey,String]` — Decodes an uncompressed (`04||x||y`, 65 bytes) or compressed (`02/03||x`, 33 bytes) SM2 public key.
+- `pub fun Sm2PublicKey.ToBytes(self) -> List[U8]` — Encodes this public key in 65-byte uncompressed SEC1 format (`04 || x || y`).
+- `pub fun Sm2PublicKey.ToCompressedBytes(self) -> List[U8]` — Encodes this public key in 33-byte compressed SEC1 format (`02/03 || x`).
+- `pub fun Sm2PublicKey.IsValid(self) -> Bool` — Returns `true` if this public key is a valid point on `sm2p256v1`.
+- `pub fun Sm2PublicKey.Verify(self, userId: List[U8], msg: List[U8], sig: Sm2Signature) -> Bool` — Verifies an SM2 signature over `msg` with user ID `userId`.
+- `pub fun Sm2PublicKey.EncryptWithK(self, plaintext: List[U8], kBytes: List[U8], mode: Sm2CipherMode) -> Result[List[U8],String]` — Encrypts `plaintext` with an explicit ephemeral nonce `kBytes` (for KAT testing).
+- `pub fun Sm2PublicKey.Encrypt(self, plaintext: List[U8], mode: Sm2CipherMode) -> Result[List[U8],String]` — Encrypts `plaintext` using OS CSPRNG ephemeral randomness.
+- `pub fun Sm2PrivateKey.FromBytes(bytes: List[U8]) -> Result[Sm2PrivateKey,String]` — Constructs a private key from a 32-byte big-endian scalar `d` (`1 <= d <= n - 2`).
+- `pub fun Sm2PrivateKey.FromBytesWithPublicKey(bytes: List[U8], pubKey: Sm2PublicKey) -> Result[Sm2PrivateKey,String]` — Constructs a private key from a 32-byte scalar `d` and a pre-stored public key, avoiding
+- `pub fun Sm2PrivateKey.GenerateKey() -> Result[Sm2PrivateKey,String]` — Generates a fresh SM2 key pair using the OS cryptographic RNG (`std.rand`).
+- `pub fun Sm2PrivateKey.ToBytes(self) -> List[U8]` — Encodes the private key scalar `d` as 32 big-endian bytes.
+- `pub fun Sm2PrivateKey.PublicKey(self) -> Sm2PublicKey` — Returns the corresponding SM2 public key.
+- `pub fun Sm2PrivateKey.Zeroize(var self)` — Overwrites the private scalar and stored public key coordinates in place with zeros.
+- `pub fun Sm2PrivateKey.SignWithK(self, userId: List[U8], msg: List[U8], kBytes: List[U8]) -> Result[Sm2Signature,String]` — Signs `msg` with `userId` and an explicit 32-byte ephemeral scalar `kBytes` (for KAT testing).
+- `pub fun Sm2PrivateKey.Sign(self, userId: List[U8], msg: List[U8]) -> Result[Sm2Signature,String]` — Signs `msg` with `userId` using OS CSPRNG ephemeral randomness.
+- `pub fun Sm2PrivateKey.Decrypt(self, ciphertext: List[U8], mode: Sm2CipherMode) -> Result[List[U8],String]` — Decrypts an SM2 ciphertext produced under `mode`.
+- `pub fun Sm2Signature.R(self) -> U256` — Returns the signature component `r`.
+- `pub fun Sm2Signature.S(self) -> U256` — Returns the signature component `s`.
+- `pub fun Sm2Signature.ToRawBytes(self) -> List[U8]` — Encodes `(r, s)` as 64 raw big-endian bytes (`r || s`).
+- `pub fun Sm2Signature.FromRawBytes(bytes: List[U8]) -> Result[Sm2Signature,String]` — Decodes 64 raw big-endian bytes (`r || s`) into an `Sm2Signature`.
+- `pub fun Sm2Signature.ToDerBytes(self) -> List[U8]` — Encodes `(r, s)` as an ASN.1 DER `SEQUENCE { INTEGER r, INTEGER s }`.
+- `pub fun Sm2Signature.FromDerBytes(der: List[U8]) -> Result[Sm2Signature,String]` — Strictly decodes an ASN.1 DER `SEQUENCE { INTEGER r, INTEGER s }` signature.
+- `pub fun StringToBytes(s: String) -> List[U8]` — Converts the raw bytes of `s` into a `List[U8]`.
+- `pub fun BytesToString(bytes: List[U8]) -> String` — Builds a `String` from raw `bytes`.
+- `pub fun BytesToHex(bytes: List[U8]) -> String` — Encodes `bytes` as a lowercase hexadecimal string.
+- `pub fun HexToBytes(hex: String) -> Result[List[U8],String]` — Decodes an even-length hexadecimal string (upper or lower case) into raw bytes.
+- `pub fun ConstantTimeEqual(a: List[U8], b: List[U8]) -> Bool` — Compares two byte lists in constant time with respect to their contents.
+- `pub struct Sm3Hasher { /* private fields */ }` — Streaming GM/T 0004-2012 SM3 cryptographic hash state.
+- `pub fun Sm3Hasher.New() -> Sm3Hasher` — Creates a fresh SM3 streaming hasher initialized with the GM/T 0004-2012 IV.
+- `pub fun Sm3Hasher.Reset(var self)` — Resets this hasher back to its initial state so it can be reused.
+- `pub fun Sm3Hasher.Clone(self) -> Sm3Hasher` — Returns a deep copy of this hasher's streaming state.
+- `pub fun Sm3Hasher.Write(var self, data: List[U8])` — Feeds raw bytes into the SM3 hash state.
+- `pub fun Sm3Hasher.WriteString(var self, s: String)` — Feeds UTF-8 string bytes into the SM3 hash state.
+- `pub fun Sm3Hasher.Finalize(self) -> List[U8]` — Computes and returns the 32-byte SM3 digest without mutating `self`.
+- `pub fun Sm3Hasher.FinalizeHex(self) -> String` — Computes and returns the 64-character lowercase hex SM3 digest without mutating `self`.
+- `pub fun Sm3Sum(data: List[U8]) -> List[U8]` — Computes the GM/T 0004-2012 SM3 digest of `data` as 32 raw bytes.
+- `pub fun Sm3SumString(s: String) -> List[U8]` — Computes the SM3 digest of string `s` as 32 raw bytes.
+- `pub fun Sm3Hex(data: List[U8]) -> String` — Computes the SM3 digest of `data` as a 64-character lowercase hex string.
+- `pub fun Sm3HexString(s: String) -> String` — Computes the SM3 digest of string `s` as a 64-character lowercase hex string.
+- `pub fun HmacSm3(key: List[U8], msg: List[U8]) -> List[U8]` — Computes the RFC 2104 HMAC-SM3 authentication tag (32 bytes).
+- `pub fun HmacSm3Hex(key: List[U8], msg: List[U8]) -> String` — Computes the RFC 2104 HMAC-SM3 tag as a 64-character lowercase hex string.
+- `pub fun VerifyHmacSm3(key: List[U8], msg: List[U8], expectedTag: List[U8]) -> Bool` — Verifies an HMAC-SM3 tag in constant time.
+- `pub fun Pbkdf2Sm3(password: List[U8], salt: List[U8], iterations: I64, dkLen: I64) -> Result[List[U8],String]` — Derives `dkLen` bytes via RFC 8018 PBKDF2-HMAC-SM3.
+- `pub fun HkdfExtractSm3(salt: List[U8], ikm: List[U8]) -> List[U8]` — RFC 5869 HKDF-Extract using HMAC-SM3 (empty `salt` defaults to 32 zero bytes).
+- `pub fun HkdfExpandSm3(prk: List[U8], info: List[U8], length: I64) -> Result[List[U8],String]` — RFC 5869 HKDF-Expand using HMAC-SM3 (`prk.Len() >= 32`, `0 <= length <= 8160`).
+- `pub fun HkdfSm3(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -> Result[List[U8],String]` — Derives `length` bytes of output keying material via RFC 5869 HKDF-SM3.
+- `pub fun Sm4SboxByte(x: U8) -> U8` — Computes an entry of the GM/T 0002-2012 SM4 S-box algebraically over GF(2^8).
+- `pub struct Sm4Cipher { /* private fields */ }` — GM/T 0002-2012 SM4 128-bit block cipher with pre-expanded round keys.
+- `pub fun Sm4Cipher.New(key: List[U8]) -> Result[Sm4Cipher,String]` — Expands a 16-byte SM4 key into 32 encryption and decryption round keys.
+- `pub fun Sm4Cipher.EncryptBlock(self, block: List[U8]) -> Result[List[U8],String]` — Encrypts a single 16-byte block.
+- `pub fun Sm4Cipher.DecryptBlock(self, block: List[U8]) -> Result[List[U8],String]` — Decrypts a single 16-byte block.
+- `pub fun Sm4Cipher.EncryptBlockInto(self, dst: List[U8], dstOff: I64, src: List[U8], srcOff: I64) -> Result[Unit,String]` — Encrypts `src[srcOff..srcOff+16]` into `dst[dstOff..dstOff+16]` without intermediate allocation.
+- `pub fun Sm4Cipher.DecryptBlockInto(self, dst: List[U8], dstOff: I64, src: List[U8], srcOff: I64) -> Result[Unit,String]` — Decrypts `src[srcOff..srcOff+16]` into `dst[dstOff..dstOff+16]` without intermediate allocation.
+- `pub fun Sm4Cipher.EncryptBlockRepeated(self, block: List[U8], rounds: I64) -> Result[List[U8],String]` — Repeatedly encrypts a 16-byte block `rounds` times (useful for GM/T 0002 Monte Carlo vectors).
+- `pub fun Pkcs7Pad(data: List[U8], blockSize: I64) -> Result[List[U8],String]` — Applies PKCS#7 padding for a given `blockSize` (1..255).
+- `pub fun Pkcs7Unpad(data: List[U8], blockSize: I64) -> Result[List[U8],String]` — Validates and removes PKCS#7 padding for a given `blockSize` (1..255).
+- `pub fun Sm4EcbEncrypt(key: List[U8], plaintext: List[U8]) -> Result[List[U8],String]` — Encrypts `plaintext` with SM4-ECB using PKCS#7 padding.
+- `pub fun Sm4EcbDecrypt(key: List[U8], ciphertext: List[U8]) -> Result[List[U8],String]` — Decrypts SM4-ECB ciphertext and strips PKCS#7 padding.
+- `pub fun Sm4CbcEncrypt(key: List[U8], iv: List[U8], plaintext: List[U8]) -> Result[List[U8],String]` — Encrypts `plaintext` with SM4-CBC using a 16-byte `iv` and PKCS#7 padding.
+- `pub fun Sm4CbcDecrypt(key: List[U8], iv: List[U8], ciphertext: List[U8]) -> Result[List[U8],String]` — Decrypts SM4-CBC ciphertext using a 16-byte `iv` and strips PKCS#7 padding.
+- `pub fun Sm4CtrCrypt(key: List[U8], iv: List[U8], data: List[U8]) -> Result[List[U8],String]` — Encrypts or decrypts `data` with SM4-CTR using a 16-byte initial counter `iv`.
+- `pub fun Sm4GcmSeal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> Result[List[U8],String]` — Encrypts and authenticates `plaintext` under SM4-GCM (RFC 8998 / NIST SP 800-38D).
+- `pub fun Sm4GcmSealWithTagLen(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8], tagLen: I64) -> Result[List[U8],String]` — Encrypts and authenticates `plaintext` under SM4-GCM with a truncated authentication tag.
+- `pub fun Sm4GcmOpen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> Result[List[U8],String]` — Verifies the 16-byte authentication tag in constant time and decrypts SM4-GCM `ciphertextWithTag`.
+- `pub fun Sm4GcmOpenWithTagLen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8], tagLen: I64) -> Result[List[U8],String]` — Verifies a `tagLen`-byte truncated authentication tag in constant time and decrypts SM4-GCM `ciphertextWithTag`.
+

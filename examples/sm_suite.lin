@@ -1,0 +1,23 @@
+import gm
+
+pub fun Main() -> I64 {
+	let key: List[U8] = [0x01u8, 0x23u8, 0x45u8, 0x67u8, 0x89u8, 0xabu8, 0xcdu8, 0xefu8, 0xfeu8, 0xdcu8, 0xbau8, 0x98u8, 0x76u8, 0x54u8, 0x32u8, 0x10u8]
+	let nonce: List[U8] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8]
+	let pt: List[U8] = [b'h', b'i', b' ', b'g', b'm']
+	let ct = match gm.Sm4GcmSealChecked(key, nonce, pt, []) {
+		.Ok(v) => v
+		.Err(e) => {
+			Println("seal error: " + e.ToString())
+			return 1
+		}
+	}
+	let opened = match gm.Sm4GcmOpenChecked(key, nonce, ct, []) {
+		.Ok(v) => v
+		.Err(e) => {
+			Println("open error: " + e.ToString())
+			return 1
+		}
+	}
+	Println("sm4-gcm len=" + opened.Len().ToString())
+	0
+}
