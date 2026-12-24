@@ -85,6 +85,7 @@ fun SliceBytes(src: List[U8], start: I64, end: I64) -> List[U8] {
 	out
 }
 
+@Inline
 fun ReadBeU32(buf: List[U8], off: I64) -> U32 {
 	let b0 = buf[off] as U32
 	let b1 = buf[off + 1] as U32
@@ -93,6 +94,7 @@ fun ReadBeU32(buf: List[U8], off: I64) -> U32 {
 	b0 << 24 | b1 << 16 | b2 << 8 | b3
 }
 
+@Inline
 fun PushBeU32(out: List[U8], v: U32) {
 	out.Push((v >> 24 & 255 as U32) as U8)
 	out.Push((v >> 16 & 255 as U32) as U8)
@@ -100,18 +102,19 @@ fun PushBeU32(out: List[U8], v: U32) {
 	out.Push((v & 255 as U32) as U8)
 }
 
-fun Sm3Rotl32(x: U32, n: I64) -> U32 {
-	let s = (n & 31) as U32
-	if s == 0 as U32 { return x }
-	x << s | x >> 32 as U32 - s
+@Inline
+fun Sm3Rotl32(x: U32, n: U32) -> U32 {
+	x << n | x >> 32u32 - n
 }
 
+@Inline
 fun Sm3P0(x: U32) -> U32 {
-	x ^ Sm3Rotl32(x, 9) ^ Sm3Rotl32(x, 17)
+	x ^ Sm3Rotl32(x, 9u32) ^ Sm3Rotl32(x, 17u32)
 }
 
+@Inline
 fun Sm3P1(x: U32) -> U32 {
-	x ^ Sm3Rotl32(x, 15) ^ Sm3Rotl32(x, 23)
+	x ^ Sm3Rotl32(x, 15u32) ^ Sm3Rotl32(x, 23u32)
 }
 
 /// Streaming GM/T 0004-2012 SM3 cryptographic hash state.
@@ -124,14 +127,15 @@ pub struct Sm3Hasher {
 	v5: U32
 	v6: U32
 	v7: U32
-	buf: List[U8]
+	buf: Array[U8, 64]
+	bufLen: I64
 	totalBytes: U64
 }
 
 def Sm3Hasher {
 	/// Creates a fresh SM3 streaming hasher initialized with the GM/T 0004-2012 IV.
 	pub fun New() -> Sm3Hasher {
-		let emptyBuf: List[U8] = []
+		let emptyBuf: Array[U8, 64] = Array.Zero()
 		Sm3Hasher{
 			v0: 0x7380166F as U32
 			v1: 0x4914B2B9 as U32
@@ -142,6 +146,7 @@ def Sm3Hasher {
 			v6: 0xE38DEE4D as U32
 			v7: 0xB0FB0E4E as U32
 			buf: emptyBuf
+			bufLen: 0
 			totalBytes: 0 as U64
 		}
 	}
@@ -157,41 +162,20 @@ def Sm3Hasher {
 		self.v5 = 0x163138AA as U32
 		self.v6 = 0xE38DEE4D as U32
 		self.v7 = 0xB0FB0E4E as U32
-		let emptyBuf: List[U8] = []
-		self.buf = emptyBuf
+		self.bufLen = 0
 		self.totalBytes = 0 as U64
 	}
 
 	/// Returns a deep copy of this hasher's streaming state.
 	pub fun Clone(self) -> Sm3Hasher {
-		let bufCopy: List[U8] = []
-		for b in self.buf {
-			bufCopy.Push(b)
-		}
-		Sm3Hasher{
-			v0: self.v0
-			v1: self.v1
-			v2: self.v2
-			v3: self.v3
-			v4: self.v4
-			v5: self.v5
-			v6: self.v6
-			v7: self.v7
-			buf: bufCopy
-			totalBytes: self.totalBytes
-		}
+		self
 	}
 
-	fun CompressBlock(var self, block: List[U8], off: I64) {
-		var w: Array[U32, 68] = Array.Zero()
-		var j: I64 = 0
-		for j < 16 {
-			w.Set(j, ReadBeU32(block, off + j * 4))
-			j += 1
-		}
+	fun CompressWords(var self, var w: Array[U32, 68]) {
+		var j: I64 = 16
 		for j < 68 {
-			let x = w[j - 16] ^ w[j - 9] ^ Sm3Rotl32(w[j - 3], 15)
-			w.Set(j, Sm3P1(x) ^ Sm3Rotl32(w[j - 13], 7) ^ w[j - 6])
+			let x = w[j - 16] ^ w[j - 9] ^ Sm3Rotl32(w[j - 3], 15u32)
+			w.Set(j, Sm3P1(x) ^ Sm3Rotl32(w[j - 13], 7u32) ^ w[j - 6])
 			j += 1
 		}
 
@@ -204,25 +188,44 @@ def Sm3Hasher {
 		var g = self.v6
 		var h = self.v7
 
+		var tj: U32 = 0x79CC4519u32
 		j = 0
-		for j < 64 {
-			let tj = if j < 16 { 0x79CC4519 as U32 } else { 0x7A879D8A as U32 }
-			let a12 = Sm3Rotl32(a, 12)
-			let ss1 = Sm3Rotl32(a12 + e + Sm3Rotl32(tj, j), 7)
+		for j < 16 {
+			let a12 = Sm3Rotl32(a, 12u32)
+			let ss1 = Sm3Rotl32(a12 + e + tj, 7u32)
 			let ss2 = ss1 ^ a12
-			let ff = if j < 16 { a ^ b ^ c } else { a & b | a & c | b & c }
-			let gg = if j < 16 { e ^ f ^ g } else { e & f | (e ^ 0xFFFFFFFF as U32) & g }
 			let wp = w[j] ^ w[j + 4]
-			let tt1 = ff + d + ss2 + wp
-			let tt2 = gg + h + ss1 + w[j]
+			let tt1 = (a ^ b ^ c) + d + ss2 + wp
+			let tt2 = (e ^ f ^ g) + h + ss1 + w[j]
 			d = c
-			c = Sm3Rotl32(b, 9)
+			c = Sm3Rotl32(b, 9u32)
 			b = a
 			a = tt1
 			h = g
-			g = Sm3Rotl32(f, 19)
+			g = Sm3Rotl32(f, 19u32)
 			f = e
 			e = Sm3P0(tt2)
+			tj = Sm3Rotl32(tj, 1u32)
+			j += 1
+		}
+
+		tj = Sm3Rotl32(0x7A879D8Au32, 16u32)
+		for j < 64 {
+			let a12 = Sm3Rotl32(a, 12u32)
+			let ss1 = Sm3Rotl32(a12 + e + tj, 7u32)
+			let ss2 = ss1 ^ a12
+			let wp = w[j] ^ w[j + 4]
+			let tt1 = (a & b | a & c | b & c) + d + ss2 + wp
+			let tt2 = (e & f | (e ^ 0xFFFFFFFFu32) & g) + h + ss1 + w[j]
+			d = c
+			c = Sm3Rotl32(b, 9u32)
+			b = a
+			a = tt1
+			h = g
+			g = Sm3Rotl32(f, 19u32)
+			f = e
+			e = Sm3P0(tt2)
+			tj = Sm3Rotl32(tj, 1u32)
 			j += 1
 		}
 
@@ -236,6 +239,28 @@ def Sm3Hasher {
 		self.v7 = self.v7 ^ h
 	}
 
+	fun CompressBlock(var self, block: List[U8], off: I64) {
+		var w: Array[U32, 68] = Array.Zero()
+		var j: I64 = 0
+		for j < 16 {
+			w.Set(j, ReadBeU32(block, off + j * 4))
+			j += 1
+		}
+		self.CompressWords(var w)
+	}
+
+	fun CompressArrayBlock(var self, block: Array[U8, 64]) {
+		var w: Array[U32, 68] = Array.Zero()
+		var j: I64 = 0
+		for j < 16 {
+			let o = j * 4
+			let v = block[o] as U32 << 24 | block[o + 1] as U32 << 16 | block[o + 2] as U32 << 8 | block[o + 3] as U32
+			w.Set(j, v)
+			j += 1
+		}
+		self.CompressWords(var w)
+	}
+
 	/// Feeds raw bytes into the SM3 hash state.
 
 	pub fun Write(var self, data: List[U8]) {
@@ -244,14 +269,17 @@ def Sm3Hasher {
 		self.totalBytes = self.totalBytes + n as U64
 
 		var pos: I64 = 0
-		if self.buf.Len() > 0 {
-			for pos < n && self.buf.Len() < 64 {
-				self.buf.Push(data[pos])
+		if self.bufLen > 0 {
+			var bl = self.bufLen
+			for pos < n && bl < 64 {
+				self.buf.Set(bl, data[pos])
+				bl += 1
 				pos += 1
 			}
-			if self.buf.Len() == 64 {
-				self.CompressBlock(self.buf, 0)
-				self.buf.Clear()
+			self.bufLen = bl
+			if bl == 64 {
+				self.CompressArrayBlock(self.buf)
+				self.bufLen = 0
 			}
 		}
 
@@ -260,10 +288,13 @@ def Sm3Hasher {
 			pos += 64
 		}
 
+		var bl = self.bufLen
 		for pos < n {
-			self.buf.Push(data[pos])
+			self.buf.Set(bl, data[pos])
+			bl += 1
 			pos += 1
 		}
+		self.bufLen = bl
 	}
 
 	/// Feeds UTF-8 string bytes into the SM3 hash state.
@@ -275,39 +306,31 @@ def Sm3Hasher {
 	/// Computes and returns the 32-byte SM3 digest without mutating `self`.
 
 	pub fun Finalize(self) -> List[U8] {
-		let pad: List[U8] = []
-		for b in self.buf {
-			pad.Push(b)
+		var tmp = self
+		var pad = self.buf
+		var bl = self.bufLen
+		pad.Set(bl, 0x80 as U8)
+		bl += 1
+		if bl > 56 {
+			for bl < 64 {
+				pad.Set(bl, 0 as U8)
+				bl += 1
+			}
+			tmp.CompressArrayBlock(pad)
+			bl = 0
 		}
-		pad.Push(0x80 as U8)
-		for pad.Len() % 64 != 56 {
-			pad.Push(0 as U8)
+		for bl < 56 {
+			pad.Set(bl, 0 as U8)
+			bl += 1
 		}
 		let bitLen = self.totalBytes * 8 as U64
 		var sh: I64 = 56
 		for sh >= 0 {
-			pad.Push((bitLen >> sh as U64 & 255 as U64) as U8)
+			pad.Set(bl, (bitLen >> sh as U64 & 255 as U64) as U8)
+			bl += 1
 			sh -= 8
 		}
-
-		let emptyBuf: List[U8] = []
-		var tmp = Sm3Hasher{
-			v0: self.v0
-			v1: self.v1
-			v2: self.v2
-			v3: self.v3
-			v4: self.v4
-			v5: self.v5
-			v6: self.v6
-			v7: self.v7
-			buf: emptyBuf
-			totalBytes: self.totalBytes
-		}
-		var off: I64 = 0
-		for off < pad.Len() {
-			tmp.CompressBlock(pad, off)
-			off += 64
-		}
+		tmp.CompressArrayBlock(pad)
 
 		let out: List[U8] = []
 		PushBeU32(out, tmp.v0)
@@ -377,20 +400,12 @@ fun HmacSm3KeyNew(key: List[U8]) -> HmacSm3Key {
 		i += 1
 	}
 	var innerBase = Sm3Hasher.New()
-	innerBase.Write(Sm3BytesFromArray(ipad))
+	innerBase.CompressArrayBlock(ipad)
+	innerBase.totalBytes = 64u64
 	var outerBase = Sm3Hasher.New()
-	outerBase.Write(Sm3BytesFromArray(opad))
+	outerBase.CompressArrayBlock(opad)
+	outerBase.totalBytes = 64u64
 	HmacSm3Key{ innerBase: innerBase; outerBase: outerBase }
-}
-
-fun Sm3BytesFromArray(src: Array[U8, 64]) -> List[U8] {
-	let out: List[U8] = []
-	var i: I64 = 0
-	for i < 64 {
-		out.Push(src[i])
-		i += 1
-	}
-	out
 }
 
 def HmacSm3Key {

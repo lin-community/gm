@@ -5,17 +5,20 @@ struct Gf128 {
 	lo: U64
 }
 
+@Inline
 fun ReadBeU64(buf: List[U8], off: I64) -> U64 {
 	let hi = ReadBeU32(buf, off) as U64
 	let lo = ReadBeU32(buf, off + 4) as U64
 	hi << 32 | lo
 }
 
+@Inline
 fun PushBeU64(out: List[U8], v: U64) {
 	PushBeU32(out, (v >> 32 & 0xFFFFFFFF as U64) as U32)
 	PushBeU32(out, (v & 0xFFFFFFFF as U64) as U32)
 }
 
+@Inline
 fun Gf128FromBytes(buf: List[U8], off: I64) -> Gf128 {
 	Gf128{ hi: ReadBeU64(buf, off); lo: ReadBeU64(buf, off + 8) }
 }
@@ -92,29 +95,57 @@ fun GfTableFromH(h: Gf128) -> GfTable {
 	GfTable{ hi: th; lo: tl }
 }
 
-/// Branchless constant-time GF(2^128) multiplication by fixed multiplier using a 4-bit Shoup table.
+/// Branchless constant-time GF(2^128) multiplication by fixed multiplier using the 4-bit linear basis.
 fun Gf128MulTable(x: Gf128, t: GfTable) -> Gf128 {
-	var z = Gf128{ hi: 0 as U64; lo: 0 as U64 }
-	var k: I64 = 31
-	for k >= 0 {
-		z = Gf128Shift4(z)
-		let nib = if k < 16 { x.hi >> (60 - 4 * k) as U64 & 0xF as U64 } else { x.lo >> (124 - 4 * k) as U64 & 0xF as U64 }
-		var selHi: U64 = 0u64
-		var selLo: U64 = 0u64
-		var idx: I64 = 0
-		for idx < 16 {
-			let diff = idx as U64 ^ nib
-			let nz = (diff | 0u64 - diff) >> 63
-			let mask = 0u64 - (nz ^ 1u64)
-			selHi = selHi ^ t.hi[idx] & mask
-			selLo = selLo ^ t.lo[idx] & mask
-			idx += 1
-		}
-		z.hi = z.hi ^ selHi
-		z.lo = z.lo ^ selLo
-		k -= 1
+	let h0Hi = t.hi[8]
+	let h0Lo = t.lo[8]
+	let h1Hi = t.hi[4]
+	let h1Lo = t.lo[4]
+	let h2Hi = t.hi[2]
+	let h2Lo = t.lo[2]
+	let h3Hi = t.hi[1]
+	let h3Lo = t.lo[1]
+	var zHi: U64 = 0u64
+	var zLo: U64 = 0u64
+	var w = x.lo
+	var k: I64 = 0
+	for k < 16 {
+		let m0 = 0u64 - (zLo & 1u64)
+		let m1 = 0u64 - (zLo >> 1 & 1u64)
+		let m2 = 0u64 - (zLo >> 2 & 1u64)
+		let m3 = 0u64 - (zLo >> 3 & 1u64)
+		let redHi = GCM_RED4_BIT0 & m0 ^ GCM_RED4_BIT1 & m1 ^ GCM_RED4_BIT2 & m2 ^ GCM_RED4_BIT3 & m3
+		zLo = zLo >> 4 | zHi << 60
+		zHi = zHi >> 4 ^ redHi
+		let b0 = 0u64 - (w & 1u64)
+		let b1 = 0u64 - (w >> 1 & 1u64)
+		let b2 = 0u64 - (w >> 2 & 1u64)
+		let b3 = 0u64 - (w >> 3 & 1u64)
+		w = w >> 4
+		zHi = zHi ^ h3Hi & b0 ^ h2Hi & b1 ^ h1Hi & b2 ^ h0Hi & b3
+		zLo = zLo ^ h3Lo & b0 ^ h2Lo & b1 ^ h1Lo & b2 ^ h0Lo & b3
+		k += 1
 	}
-	z
+	w = x.hi
+	k = 0
+	for k < 16 {
+		let m0 = 0u64 - (zLo & 1u64)
+		let m1 = 0u64 - (zLo >> 1 & 1u64)
+		let m2 = 0u64 - (zLo >> 2 & 1u64)
+		let m3 = 0u64 - (zLo >> 3 & 1u64)
+		let redHi = GCM_RED4_BIT0 & m0 ^ GCM_RED4_BIT1 & m1 ^ GCM_RED4_BIT2 & m2 ^ GCM_RED4_BIT3 & m3
+		zLo = zLo >> 4 | zHi << 60
+		zHi = zHi >> 4 ^ redHi
+		let b0 = 0u64 - (w & 1u64)
+		let b1 = 0u64 - (w >> 1 & 1u64)
+		let b2 = 0u64 - (w >> 2 & 1u64)
+		let b3 = 0u64 - (w >> 3 & 1u64)
+		w = w >> 4
+		zHi = zHi ^ h3Hi & b0 ^ h2Hi & b1 ^ h1Hi & b2 ^ h0Hi & b3
+		zLo = zLo ^ h3Lo & b0 ^ h2Lo & b1 ^ h1Lo & b2 ^ h0Lo & b3
+		k += 1
+	}
+	Gf128{ hi: zHi; lo: zLo }
 }
 
 fun GhashUpdateBytes(yIn: Gf128, t: GfTable, data: List[U8]) -> Gf128 {
@@ -152,50 +183,71 @@ fun GhashTable(t: GfTable, aad: List[U8], ct: List[U8]) -> Gf128 {
 	Gf128MulTable(Gf128{ hi: y.hi ^ aadBits; lo: y.lo ^ ctBits }, t)
 }
 
-fun GcmInc32InPlace(ctr: List[U8]) {
-	let c = ReadBeU32(ctr, 12) + 1 as U32
-	ctr.Set(12, (c >> 24 & 0xFF as U32) as U8)
-	ctr.Set(13, (c >> 16 & 0xFF as U32) as U8)
-	ctr.Set(14, (c >> 8 & 0xFF as U32) as U8)
-	ctr.Set(15, (c & 0xFF as U32) as U8)
-}
-
-fun GcmInc32(ctr: List[U8]) -> List[U8] {
-	let out = SliceBytes(ctr, 0, 16)
-	GcmInc32InPlace(out)
-	out
-}
-
-// NIST SP 800-38D §7.1 fast path: callers enforce a 12-byte nonce via Sm4GcmValidateNonce, so
-// J0 = nonce || 0^31 || 1 and the GHASH-based non-96-bit derivation is unreachable.
-fun GcmComputeJ0(nonce: List[U8]) -> List[U8] {
-	let j0: List[U8] = []
-	for b in nonce {
-		j0.Push(b)
+fun GcmGctrWords(cipher: Sm4Cipher, j0: Sm4Words, data: List[U8], out: List[U8]) {
+	var ctr = Sm4Words{
+		w0: j0.w0
+		w1: j0.w1
+		w2: j0.w2
+		w3: j0.w3 + 1u32
 	}
-	j0.Push(0 as U8)
-	j0.Push(0 as U8)
-	j0.Push(0 as U8)
-	j0.Push(1 as U8)
-	j0
-}
-
-fun GcmGctr(cipher: Sm4Cipher, icb: List[U8], data: List[U8]) -> List[U8] ! String {
-	let out = ZeroBytes(data.Len())
-	let ctr = SliceBytes(icb, 0, 16)
-	let ks = ZeroBytes(16)
+	let n = data.Len()
+	let fullEnd = n - n % 16
 	var off: I64 = 0
-	for off < data.Len() {
-		try cipher.EncryptBlockInto(ks, 0, ctr, 0)
-		GcmInc32InPlace(ctr)
-		var i: I64 = 0
-		for i < 16 && off + i < data.Len() {
-			out.Set(off + i, data[off + i] ^ ks[i])
-			i += 1
-		}
+	for off < fullEnd {
+		let ks = cipher.CryptWords(cipher.rk, ctr)
+		ctr.w3 = ctr.w3 + 1u32
+		Sm4WriteWords(Sm4Words{
+			w0: ReadBeU32(data, off) ^ ks.w0
+			w1: ReadBeU32(data, off + 4) ^ ks.w1
+			w2: ReadBeU32(data, off + 8) ^ ks.w2
+			w3: ReadBeU32(data, off + 12) ^ ks.w3
+		}, out, off)
 		off += 16
 	}
-	.Ok(out)
+	if off < n {
+		let ks = cipher.CryptWords(cipher.rk, ctr)
+		let ksBytes = Sm4WordsToBytes(ks)
+		var i: I64 = 0
+		for off + i < n {
+			out.Set(off + i, data[off + i] ^ ksBytes[i])
+			i += 1
+		}
+	}
+}
+
+fun GcmJ0Words(nonce: List[U8]) -> Sm4Words {
+	Sm4Words{
+		w0: ReadBeU32(nonce, 0)
+		w1: ReadBeU32(nonce, 4)
+		w2: ReadBeU32(nonce, 8)
+		w3: 1u32
+	}
+}
+
+fun GhashUpdateSlice(yIn: Gf128, t: GfTable, data: List[U8], dataLen: I64) -> Gf128 {
+	var y = yIn
+	var off: I64 = 0
+	for off + 16 <= dataLen {
+		let blk = Gf128FromBytes(data, off)
+		y = Gf128MulTable(Gf128{ hi: y.hi ^ blk.hi; lo: y.lo ^ blk.lo }, t)
+		off += 16
+	}
+	if off < dataLen {
+		var hi: U64 = 0 as U64
+		var lo: U64 = 0 as U64
+		var i: I64 = 0
+		for off + i < dataLen {
+			let b = data[off + i] as U64
+			if i < 8 {
+				hi = hi | b << (56 - i * 8) as U64
+			} else {
+				lo = lo | b << (120 - i * 8) as U64
+			}
+			i += 1
+		}
+		y = Gf128MulTable(Gf128{ hi: y.hi ^ hi; lo: y.lo ^ lo }, t)
+	}
+	y
 }
 
 fun Sm4GcmValidateNonce(nonce: List[U8]) -> Unit ! String {
@@ -224,25 +276,43 @@ pub fun Sm4GcmSealWithTagLen(key: List[U8], nonce: List[U8], plaintext: List[U8]
 	try Sm4GcmValidateNonce(nonce)
 	try Sm4GcmValidateTagLen(tagLen)
 	let cipher = try Sm4Cipher.New(key)
-	let zeroBlock = ZeroBytes(16)
-	let hBytes = cipher.EncryptBlockAt(zeroBlock, 0)
-	let h = Gf128FromBytes(hBytes, 0)
-	let table = GfTableFromH(h)
-	let j0 = GcmComputeJ0(nonce)
-	let ct = try GcmGctr(cipher, GcmInc32(j0), plaintext)
-	let s = Gf128ToBytes(GhashTable(table, aad, ct))
-	let ej0 = cipher.EncryptBlockAt(j0, 0)
-
-	let out = ZeroBytes(ct.Len() + tagLen)
-	var i: I64 = 0
-	for i < ct.Len() {
-		out.Set(i, ct[i])
-		i += 1
+	let hw = cipher.CryptWords(cipher.rk, Sm4Words{
+		w0: 0u32
+		w1: 0u32
+		w2: 0u32
+		w3: 0u32
+	})
+	let h = Gf128{
+		hi: hw.w0 as U64 << 32 | hw.w1 as U64
+		lo: hw.w2 as U64 << 32 | hw.w3 as U64
 	}
-	i = 0
-	for i < tagLen {
-		out.Set(ct.Len() + i, s[i] ^ ej0[i])
-		i += 1
+	let table = GfTableFromH(h)
+	let j0 = GcmJ0Words(nonce)
+	let ctLen = plaintext.Len()
+	let out = ZeroBytes(ctLen + tagLen)
+	GcmGctrWords(cipher, j0, plaintext, out)
+	var y = Gf128{ hi: 0u64; lo: 0u64 }
+	y = GhashUpdateBytes(y, table, aad)
+	y = GhashUpdateSlice(y, table, out, ctLen)
+	let aadBits = aad.Len() as U64 * 8u64
+	let ctBits = ctLen as U64 * 8u64
+	let s = Gf128MulTable(Gf128{ hi: y.hi ^ aadBits; lo: y.lo ^ ctBits }, table)
+	let ej0 = cipher.CryptWords(cipher.rk, j0)
+	let tagWords = Sm4Words{
+		w0: (s.hi >> 32) as U32 ^ ej0.w0
+		w1: (s.hi & 0xFFFFFFFFu64) as U32 ^ ej0.w1
+		w2: (s.lo >> 32) as U32 ^ ej0.w2
+		w3: (s.lo & 0xFFFFFFFFu64) as U32 ^ ej0.w3
+	}
+	if tagLen == 16 {
+		Sm4WriteWords(tagWords, out, ctLen)
+	} else {
+		let tb = Sm4WordsToBytes(tagWords)
+		var i: I64 = 0
+		for i < tagLen {
+			out.Set(ctLen + i, tb[i])
+			i += 1
+		}
 	}
 	.Ok(out)
 }
@@ -261,27 +331,42 @@ pub fun Sm4GcmOpenWithTagLen(key: List[U8], nonce: List[U8], ciphertextWithTag: 
 		return .Err("sm4-gcm: ciphertext shorter than ${tagLen}-byte authentication tag")
 	}
 	let cipher = try Sm4Cipher.New(key)
-	let zeroBlock = ZeroBytes(16)
-	let hBytes = cipher.EncryptBlockAt(zeroBlock, 0)
-	let h = Gf128FromBytes(hBytes, 0)
+	let hw = cipher.CryptWords(cipher.rk, Sm4Words{
+		w0: 0u32
+		w1: 0u32
+		w2: 0u32
+		w3: 0u32
+	})
+	let h = Gf128{
+		hi: hw.w0 as U64 << 32 | hw.w1 as U64
+		lo: hw.w2 as U64 << 32 | hw.w3 as U64
+	}
 	let table = GfTableFromH(h)
-	let j0 = GcmComputeJ0(nonce)
+	let j0 = GcmJ0Words(nonce)
 
 	let ctLen = ciphertextWithTag.Len() - tagLen
-	let ct = SliceBytes(ciphertextWithTag, 0, ctLen)
 	let providedTag = SliceBytes(ciphertextWithTag, ctLen, ciphertextWithTag.Len())
 
-	let s = Gf128ToBytes(GhashTable(table, aad, ct))
-	let ej0 = cipher.EncryptBlockAt(j0, 0)
-	let expectedTag: List[U8] = []
-	var i: I64 = 0
-	for i < tagLen {
-		expectedTag.Push(s[i] ^ ej0[i])
-		i += 1
-	}
+	var y = Gf128{ hi: 0u64; lo: 0u64 }
+	y = GhashUpdateBytes(y, table, aad)
+	y = GhashUpdateSlice(y, table, ciphertextWithTag, ctLen)
+	let aadBits = aad.Len() as U64 * 8u64
+	let ctBits = ctLen as U64 * 8u64
+	let s = Gf128MulTable(Gf128{ hi: y.hi ^ aadBits; lo: y.lo ^ ctBits }, table)
+	let ej0 = cipher.CryptWords(cipher.rk, j0)
+	let fullTag = Sm4WordsToBytes(Sm4Words{
+		w0: (s.hi >> 32) as U32 ^ ej0.w0
+		w1: (s.hi & 0xFFFFFFFFu64) as U32 ^ ej0.w1
+		w2: (s.lo >> 32) as U32 ^ ej0.w2
+		w3: (s.lo & 0xFFFFFFFFu64) as U32 ^ ej0.w3
+	})
+	let expectedTag = if tagLen == 16 { fullTag } else { SliceBytes(fullTag, 0, tagLen) }
 
 	if !ConstantTimeEqual(expectedTag, providedTag) {
 		return .Err("sm4-gcm: authentication tag mismatch")
 	}
-	GcmGctr(cipher, GcmInc32(j0), ct)
+	let ct = SliceBytes(ciphertextWithTag, 0, ctLen)
+	let pt = ZeroBytes(ctLen)
+	GcmGctrWords(cipher, j0, ct, pt)
+	.Ok(pt)
 }
