@@ -6,7 +6,7 @@ fun MustHex(t: ^testing.Test, hex: String) -> List[U8] {
 	match HexToBytes(hex) {
 		.Ok(bs) => bs
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			let empty: List[U8] = []
 			empty
 		}
@@ -149,7 +149,7 @@ fun TestSm3HmacPbkdf2HkdfAndConstantTime(t: ^testing.Test) {
 	let dk = match Pbkdf2Sm3(StringToBytes("password"), StringToBytes("salt"), 1000, 32) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			let empty: List[U8] = []
 			empty
 		}
@@ -170,7 +170,7 @@ fun TestSm3HmacPbkdf2HkdfAndConstantTime(t: ^testing.Test) {
 	let okm = match HkdfSm3(ikm, salt, info, 42) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			let empty: List[U8] = []
 			empty
 		}
@@ -181,7 +181,7 @@ fun TestSm3HmacPbkdf2HkdfAndConstantTime(t: ^testing.Test) {
 	let zeroSaltOkm = match HkdfSm3(ikm, empty1, empty1, 32) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			let empty: List[U8] = []
 			empty
 		}
@@ -228,7 +228,7 @@ fun TestSm4BlockAndMillionRoundVectors(t: ^testing.Test) {
 	let cipher = match Sm4Cipher.New(key) {
 		.Ok(c) => c
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -236,7 +236,7 @@ fun TestSm4BlockAndMillionRoundVectors(t: ^testing.Test) {
 	let ct1 = match cipher.EncryptBlock(pt) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -246,7 +246,7 @@ fun TestSm4BlockAndMillionRoundVectors(t: ^testing.Test) {
 	let dec1 = match cipher.DecryptBlock(ct1) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -256,7 +256,7 @@ fun TestSm4BlockAndMillionRoundVectors(t: ^testing.Test) {
 	let ct1m = match cipher.EncryptBlockRepeated(pt, 1000000) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -284,14 +284,14 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 		let ecbCt = match Sm4EcbEncrypt(key, pt) {
 			.Ok(v) => v
 			.Err(e) => {
-				t.Fail(e)
+				t.Fail(e.ToString())
 				return
 			}
 		}
 		let ecbPt = match Sm4EcbDecrypt(key, ecbCt) {
 			.Ok(v) => v
 			.Err(e) => {
-				t.Fail(e)
+				t.Fail(e.ToString())
 				return
 			}
 		}
@@ -300,7 +300,7 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 		let cbcCt = match Sm4CbcEncrypt(key, iv, pt) {
 			.Ok(v) => v
 			.Err(e) => {
-				t.Fail(e)
+				t.Fail(e.ToString())
 				return
 			}
 		}
@@ -308,7 +308,7 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 		let cbcPt = match Sm4CbcDecrypt(key, iv, cbcCt) {
 			.Ok(v) => v
 			.Err(e) => {
-				t.Fail(e)
+				t.Fail(e.ToString())
 				return
 			}
 		}
@@ -318,7 +318,7 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 		let ctrCt = match Sm4CtrCrypt(key, iv, pt) {
 			.Ok(v) => v
 			.Err(e) => {
-				t.Fail(e)
+				t.Fail(e.ToString())
 				return
 			}
 		}
@@ -326,7 +326,7 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 		let ctrPt = match Sm4CtrCrypt(key, iv, ctrCt) {
 			.Ok(v) => v
 			.Err(e) => {
-				t.Fail(e)
+				t.Fail(e.ToString())
 				return
 			}
 		}
@@ -338,7 +338,7 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 	let sampleCbc = match Sm4CbcEncrypt(key, iv, StringToBytes("hello sm4 cbc")) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -358,7 +358,7 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 	let sealed = match Sm4GcmSeal(gcmKey, gcmNonce, gcmPt, gcmAad) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -368,7 +368,7 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 	let opened = match Sm4GcmOpen(gcmKey, gcmNonce, sealed, gcmAad) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -397,7 +397,7 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 	let sealedEmpty = match Sm4GcmSeal(gcmKey, gcmNonce, emptyBytes, gcmAad) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -405,7 +405,7 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 	let openedEmpty = match Sm4GcmOpen(gcmKey, gcmNonce, sealedEmpty, gcmAad) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -448,7 +448,7 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 		let sealedT = match Sm4GcmSealWithTagLen(gcmKey, gcmNonce, gcmPt, gcmAad, tagLen) {
 			.Ok(v) => v
 			.Err(e) => {
-				t.Fail(e)
+				t.Fail(e.ToString())
 				return
 			}
 		}
@@ -461,7 +461,7 @@ fun TestSm4ModesEcbCbcCtrAndRfc8998Gcm(t: ^testing.Test) {
 		let openedT = match Sm4GcmOpenWithTagLen(gcmKey, gcmNonce, sealedT, gcmAad, tagLen) {
 			.Ok(v) => v
 			.Err(e) => {
-				t.Fail(e)
+				t.Fail(e.ToString())
 				return
 			}
 		}
@@ -528,7 +528,7 @@ fun TestSm2CurveAndPointCodecs(t: ^testing.Test) {
 	let decU = match Sm2PublicKey.FromBytes(gUncomp) {
 		.Ok(p) => p
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -536,7 +536,7 @@ fun TestSm2CurveAndPointCodecs(t: ^testing.Test) {
 	let decC = match Sm2PublicKey.FromBytes(gComp) {
 		.Ok(p) => p
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -568,7 +568,7 @@ fun TestSm2OfficialVectorsSignAndEncrypt(t: ^testing.Test) {
 	let priv = match Sm2PrivateKey.FromBytes(dBytes) {
 		.Ok(k) => k
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -582,7 +582,7 @@ fun TestSm2OfficialVectorsSignAndEncrypt(t: ^testing.Test) {
 	let paDec = match Sm2PublicKey.FromBytes(paComp) {
 		.Ok(p) => p
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -593,7 +593,7 @@ fun TestSm2OfficialVectorsSignAndEncrypt(t: ^testing.Test) {
 	let za = match ComputeZA(uid, pubKey) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -605,7 +605,7 @@ fun TestSm2OfficialVectorsSignAndEncrypt(t: ^testing.Test) {
 	let sig = match priv.SignWithK(uid, msg, kBytes) {
 		.Ok(s) => s
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -623,7 +623,7 @@ fun TestSm2OfficialVectorsSignAndEncrypt(t: ^testing.Test) {
 	let fromRaw = match Sm2Signature.FromRawBytes(rawSig) {
 		.Ok(s) => s
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -633,7 +633,7 @@ fun TestSm2OfficialVectorsSignAndEncrypt(t: ^testing.Test) {
 	let fromDer = match Sm2Signature.FromDerBytes(derSig) {
 		.Ok(s) => s
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -656,7 +656,7 @@ fun TestSm2OfficialVectorsSignAndEncrypt(t: ^testing.Test) {
 	let ctStd = match pubKey.EncryptWithK(pt, kBytes, .C1C3C2) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -666,7 +666,7 @@ fun TestSm2OfficialVectorsSignAndEncrypt(t: ^testing.Test) {
 	let decStd = match priv.Decrypt(ctStd, .C1C3C2) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -676,7 +676,7 @@ fun TestSm2OfficialVectorsSignAndEncrypt(t: ^testing.Test) {
 	let ctLegacy = match pubKey.EncryptWithK(pt, kBytes, .C1C2C3) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -686,7 +686,7 @@ fun TestSm2OfficialVectorsSignAndEncrypt(t: ^testing.Test) {
 	let decLegacy = match priv.Decrypt(ctLegacy, .C1C2C3) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -715,7 +715,7 @@ fun TestSm2OfficialVectorsSignAndEncrypt(t: ^testing.Test) {
 	let c1Pt = match Sm2PublicKey.FromBytes(c1Bytes) {
 		.Ok(p) => p
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -728,7 +728,7 @@ fun TestSm2OfficialVectorsSignAndEncrypt(t: ^testing.Test) {
 	let decCompC1 = match priv.Decrypt(ctCompressedC1, .C1C3C2) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -753,7 +753,7 @@ fun TestSm2OfficialVectorsSignAndEncrypt(t: ^testing.Test) {
 	let recovered = match Sm2PrivateKey.FromBytesWithPublicKey(dBytes, pubKey) {
 		.Ok(k) => k
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -809,19 +809,19 @@ fun TestInvFieldGoodAndPkcs7Boundaries(t: ^testing.Test) {
 	let cipher = match Sm4Cipher.New(key) {
 		.Ok(c) => c
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
 	let dst = ZeroBytes(16)
 	match cipher.EncryptBlockInto(dst, 0, pt, 0) {
 		.Ok(_) => t.Equal(BytesToHex(dst), "681edf34d206965e86b3e94f536e4246")
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	let dec = ZeroBytes(16)
 	match cipher.DecryptBlockInto(dec, 0, dst, 0) {
 		.Ok(_) => t.Assert(ConstantTimeEqual(dec, pt), "EncryptBlockInto/DecryptBlockInto round-trip failed")
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	if let .Ok(_) = cipher.EncryptBlockInto(ZeroBytes(15), 0, pt, 0) {
 		t.Fail("expected error on short destination block")
@@ -839,7 +839,7 @@ fun TestInvFieldGoodAndPkcs7Boundaries(t: ^testing.Test) {
 		let padded = match Pkcs7Pad(data, 16) {
 			.Ok(v) => v
 			.Err(e) => {
-				t.Fail(e)
+				t.Fail(e.ToString())
 				return
 			}
 		}
@@ -848,7 +848,7 @@ fun TestInvFieldGoodAndPkcs7Boundaries(t: ^testing.Test) {
 		let unpadded = match Pkcs7Unpad(padded, 16) {
 			.Ok(v) => v
 			.Err(e) => {
-				t.Fail(e)
+				t.Fail(e.ToString())
 				return
 			}
 		}
@@ -882,7 +882,10 @@ fun Pkcs7RejectError(t: ^testing.Test, data: List[U8], blockSize: I64) -> String
 			t.Fail("expected PKCS#7 unpad failure")
 			""
 		}
-		.Err(e) => e
+		.Err(e) => {
+			t.Assert(e.kind == .InvalidCiphertext, "expected InvalidCiphertext for PKCS#7 error")
+			e.message
+		}
 	}
 }
 
@@ -897,14 +900,14 @@ fun TestPkcs7UnpadConstantTimeGenericErrors(t: ^testing.Test) {
 		let padded = match Pkcs7Pad(data, 16) {
 			.Ok(v) => v
 			.Err(e) => {
-				t.Fail(e)
+				t.Fail(e.ToString())
 				return
 			}
 		}
 		let unpadded = match Pkcs7Unpad(padded, 16) {
 			.Ok(v) => v
 			.Err(e) => {
-				t.Fail(e)
+				t.Fail(e.ToString())
 				return
 			}
 		}
@@ -948,7 +951,7 @@ fun TestPkcs7UnpadConstantTimeGenericErrors(t: ^testing.Test) {
 	let cipher = match Sm4Cipher.New(key) {
 		.Ok(c) => c
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -957,17 +960,23 @@ fun TestPkcs7UnpadConstantTimeGenericErrors(t: ^testing.Test) {
 	match cipher.EncryptBlockInto(ct, 0, rawBlock, 0) {
 		.Ok(_) => {}
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
 	match Sm4EcbDecrypt(key, ct) {
 		.Ok(_) => t.Fail("expected generic PKCS#7 error from SM4-ECB decrypt")
-		.Err(e) => t.Equal(e, EXPECTED_ERR)
+		.Err(e) => {
+			t.Assert(e.kind == .InvalidCiphertext, "expected InvalidCiphertext from SM4-ECB decrypt")
+			t.Equal(e.message, EXPECTED_ERR)
+		}
 	}
 	match Sm4CbcDecrypt(key, ZeroBytes(16), ct) {
 		.Ok(_) => t.Fail("expected generic PKCS#7 error from SM4-CBC decrypt")
-		.Err(e) => t.Equal(e, EXPECTED_ERR)
+		.Err(e) => {
+			t.Assert(e.kind == .InvalidCiphertext, "expected InvalidCiphertext from SM4-CBC decrypt")
+			t.Equal(e.message, EXPECTED_ERR)
+		}
 	}
 }
 
@@ -976,7 +985,7 @@ fun TestSm2RandomizedKeyGenSignAndEncrypt(t: ^testing.Test) {
 	let priv = match Sm2PrivateKey.GenerateKey() {
 		.Ok(k) => k
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -989,7 +998,7 @@ fun TestSm2RandomizedKeyGenSignAndEncrypt(t: ^testing.Test) {
 	let sig = match priv.Sign(uid, msg) {
 		.Ok(s) => s
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -999,7 +1008,7 @@ fun TestSm2RandomizedKeyGenSignAndEncrypt(t: ^testing.Test) {
 	let ctStd = match pubKey.Encrypt(msg, .C1C3C2) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -1007,7 +1016,7 @@ fun TestSm2RandomizedKeyGenSignAndEncrypt(t: ^testing.Test) {
 	let decStd = match priv.Decrypt(ctStd, .C1C3C2) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -1017,7 +1026,7 @@ fun TestSm2RandomizedKeyGenSignAndEncrypt(t: ^testing.Test) {
 	let ctLeg = match pubKey.Encrypt(msg, .C1C2C3) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -1025,7 +1034,7 @@ fun TestSm2RandomizedKeyGenSignAndEncrypt(t: ^testing.Test) {
 	let decLeg = match priv.Decrypt(ctLeg, .C1C2C3) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -1037,14 +1046,14 @@ fun Sm4GcmExpectedTag(t: ^testing.Test, key: List[U8], nonce: List[U8], ct: List
 	let cipher = match Sm4Cipher.New(key) {
 		.Ok(c) => c
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return RepeatByte(0 as U8, 16)
 		}
 	}
 	let hBytes = match cipher.EncryptBlock(RepeatByte(0 as U8, 16)) {
 		.Ok(b) => b
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return RepeatByte(0 as U8, 16)
 		}
 	}
@@ -1062,7 +1071,7 @@ fun Sm4GcmExpectedTag(t: ^testing.Test, key: List[U8], nonce: List[U8], ct: List
 	let ej0 = match cipher.EncryptBlock(j0) {
 		.Ok(b) => b
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return RepeatByte(0 as U8, 16)
 		}
 	}
@@ -1086,7 +1095,7 @@ fun TestSm4GcmCryptoHelperParityAndVectors(t: ^testing.Test) {
 	let sealed = match Sm4GcmSeal(key, nonce, pt, aad) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -1106,7 +1115,7 @@ fun TestSm4GcmCryptoHelperParityAndVectors(t: ^testing.Test) {
 		let sealedX = match Sm4GcmSeal(key, nonce, p, ad) {
 			.Ok(v) => v
 			.Err(e) => {
-				t.Fail(e)
+				t.Fail(e.ToString())
 				return
 			}
 		}
@@ -1119,7 +1128,7 @@ fun TestSm4GcmCryptoHelperParityAndVectors(t: ^testing.Test) {
 		let opened = match Sm4GcmOpen(key, nonce, sealedX, ad) {
 			.Ok(v) => v
 			.Err(e) => {
-				t.Fail(e)
+				t.Fail(e.ToString())
 				return
 			}
 		}
@@ -1130,7 +1139,7 @@ fun TestSm4GcmCryptoHelperParityAndVectors(t: ^testing.Test) {
 			let sealedT = match Sm4GcmSealWithTagLen(key, nonce, p, ad, tl) {
 				.Ok(v) => v
 				.Err(e) => {
-					t.Fail(e)
+					t.Fail(e.ToString())
 					return
 				}
 			}
@@ -1138,7 +1147,7 @@ fun TestSm4GcmCryptoHelperParityAndVectors(t: ^testing.Test) {
 			let openedT = match Sm4GcmOpenWithTagLen(key, nonce, sealedT, ad, tl) {
 				.Ok(v) => v
 				.Err(e) => {
-					t.Fail(e)
+					t.Fail(e.ToString())
 					return
 				}
 			}
@@ -1202,7 +1211,7 @@ fun TestSm2SecretZeroization(t: ^testing.Test) {
 	var priv = match Sm2PrivateKey.FromBytes(dBytes) {
 		.Ok(k) => k
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -1219,7 +1228,7 @@ fun TestSm2SecretZeroization(t: ^testing.Test) {
 	let e = match Sm2DigestMessage(uid, pubBefore, msg) {
 		.Ok(v) => v
 		.Err(err) => {
-			t.Fail(err)
+			t.Fail(err.ToString())
 			return
 		}
 	}
@@ -1227,14 +1236,14 @@ fun TestSm2SecretZeroization(t: ^testing.Test) {
 	var kSign = match U256.FromBeBytes(kBytes) {
 		.Ok(v) => v
 		.Err(err) => {
-			t.Fail(err)
+			t.Fail(err.ToString())
 			return
 		}
 	}
 	var privForSign = match Sm2PrivateKey.FromBytes(dBytes) {
 		.Ok(k) => k
 		.Err(err) => {
-			t.Fail(err)
+			t.Fail(err.ToString())
 			return
 		}
 	}
@@ -1242,7 +1251,7 @@ fun TestSm2SecretZeroization(t: ^testing.Test) {
 	match signRes {
 		.Ok(_) => {}
 		.Err(err) => {
-			t.Fail(err)
+			t.Fail(err.ToString())
 			return
 		}
 	}
@@ -1251,7 +1260,7 @@ fun TestSm2SecretZeroization(t: ^testing.Test) {
 	var kEnc = match U256.FromBeBytes(kBytes) {
 		.Ok(v) => v
 		.Err(err) => {
-			t.Fail(err)
+			t.Fail(err.ToString())
 			return
 		}
 	}
@@ -1259,7 +1268,7 @@ fun TestSm2SecretZeroization(t: ^testing.Test) {
 	match encRes {
 		.Ok(_) => {}
 		.Err(err) => {
-			t.Fail(err)
+			t.Fail(err.ToString())
 			return
 		}
 	}
@@ -1270,9 +1279,153 @@ fun TestSm2SecretZeroization(t: ^testing.Test) {
 	let _sig2 = match privForSign.SignWithK(uid, msg, kInput) {
 		.Ok(v) => v
 		.Err(err) => {
-			t.Fail(err)
+			t.Fail(err.ToString())
 			return
 		}
 	}
 	t.Assert(ConstantTimeEqual(kInput, kBytes), "SignWithK must not mutate caller kBytes")
+}
+
+@Test
+fun TestGmErrorStructuredContracts(t: ^testing.Test) {
+	t.Assert(GmErrorKind.InvalidKey == GmErrorKind.InvalidKey, "GmErrorKind Eq self")
+	t.Assert(GmErrorKind.InvalidKey != GmErrorKind.AuthFailed, "GmErrorKind Eq distinct")
+	t.Equal(GmErrorKind.InvalidKey.ToString(), "invalid_key")
+	t.Equal(GmErrorKind.InvalidCiphertext.ToString(), "invalid_ciphertext")
+	t.Equal(GmErrorKind.InvalidSignature.ToString(), "invalid_signature")
+	t.Equal(GmErrorKind.InvalidInput.ToString(), "invalid_input")
+	t.Equal(GmErrorKind.AuthFailed.ToString(), "auth_failed")
+	t.Equal(GmErrorKind.Internal.ToString(), "internal")
+
+	let e1 = GmError.New(.InvalidKey, "bad key")
+	let e2 = GmError.New(.InvalidKey, "bad key")
+	let e3 = GmError.New(.InvalidInput, "bad key")
+	t.Assert(e1 == e2, "GmError Eq identical")
+	t.Assert(e1 != e3, "GmError Eq distinct kind")
+	t.Equal(e1.ToString(), "invalid_key: bad key")
+
+	match HexToBytes("abc") {
+		.Ok(_) => t.Fail("expected HexToBytes odd length error")
+		.Err(e) => t.Assert(e.kind == .InvalidInput, "expected InvalidInput")
+	}
+	match Sm4Cipher.New(RepeatByte(0u8, 8)) {
+		.Ok(_) => t.Fail("expected Sm4Cipher.New key error")
+		.Err(e) => t.Assert(e.kind == .InvalidKey, "expected InvalidKey")
+	}
+	match Sm4GcmOpen(RepeatByte(0u8, 16), RepeatByte(0u8, 12), RepeatByte(0u8, 24), []) {
+		.Ok(_) => t.Fail("expected Sm4GcmOpen auth failure")
+		.Err(e) => t.Assert(e.kind == .AuthFailed, "expected AuthFailed")
+	}
+	match Sm4GcmOpenChecked(RepeatByte(0u8, 16), RepeatByte(0u8, 12), RepeatByte(0u8, 24), []) {
+		.Ok(_) => t.Fail("expected Sm4GcmOpenChecked auth failure")
+		.Err(e) => t.Assert(e.kind == .AuthFailed, "expected AuthFailed from Checked")
+	}
+	match Sm2Signature.FromRawBytes([1u8, 2u8]) {
+		.Ok(_) => t.Fail("expected Sm2Signature.FromRawBytes error")
+		.Err(e) => t.Assert(e.kind == .InvalidSignature, "expected InvalidSignature")
+	}
+}
+
+@Test
+fun TestSm4BatchAndClmulGhashParity(t: ^testing.Test) {
+	let key = MustHex(t, "0123456789abcdeffedcba9876543210")
+	let iv = MustHex(t, "000102030405060708090a0b0c0d0e0f")
+	let nonce = MustHex(t, "00001234567800000000abcd")
+	let cipher = match Sm4Cipher.New(key) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	// Verify 4-block batch ECB/CTR/GCM parity across sizes spanning 0, partial, single, and multi-batch tails.
+	let sizes: List[I64] = [0, 1, 15, 16, 17, 31, 32, 47, 48, 63, 64, 65, 80, 100, 128, 193]
+	for sz in sizes {
+		let pt = List[U8].WithCapacity(sz)
+		var i: I64 = 0
+		for i < sz {
+			pt.Push((i * 37 + 11 & 0xFF) as U8)
+			i += 1
+		}
+		// ECB batch vs per-block reference
+		let ecbCt = match Sm4EcbEncrypt(key, pt) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e.ToString())
+				return
+			}
+		}
+		let padded = match Pkcs7Pad(pt, 16) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e.ToString())
+				return
+			}
+		}
+		let refEcb = ZeroBytes(padded.Len())
+		var off: I64 = 0
+		for off < padded.Len() {
+			match cipher.EncryptBlockInto(refEcb, off, padded, off) {
+				.Ok(_) => {}
+				.Err(e) => {
+					t.Fail(e.ToString())
+					return
+				}
+			}
+			off += 16
+		}
+		t.Assert(ConstantTimeEqual(ecbCt, refEcb), "SM4-ECB batch mismatch for sz=${sz}")
+		let ecbPt = match Sm4EcbDecrypt(key, ecbCt) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e.ToString())
+				return
+			}
+		}
+		t.Assert(ConstantTimeEqual(ecbPt, pt), "SM4-ECB decrypt batch mismatch for sz=${sz}")
+
+		// CTR round-trip & symmetry
+		let ctrCt = match Sm4CtrCrypt(key, iv, pt) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e.ToString())
+				return
+			}
+		}
+		let ctrPt = match Sm4CtrCrypt(key, iv, ctrCt) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e.ToString())
+				return
+			}
+		}
+		t.Assert(ConstantTimeEqual(ctrPt, pt), "SM4-CTR batch round-trip mismatch for sz=${sz}")
+
+		// GCM tag parity against software GfTable reference (tests CLMUL/PMULL vs Shoup 4-bit table)
+		let aad = List[U8].WithCapacity(sz % 45)
+		i = 0
+		for i < sz % 45 {
+			aad.Push((i * 19 + 5 & 0xFF) as U8)
+			i += 1
+		}
+		let sealed = match Sm4GcmSeal(key, nonce, pt, aad) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e.ToString())
+				return
+			}
+		}
+		let ct = SliceBytes(sealed, 0, sz)
+		let tag = SliceBytes(sealed, sz, sealed.Len())
+		let refTag = Sm4GcmExpectedTag(t, key, nonce, ct, aad)
+		t.Equal(BytesToHex(tag), BytesToHex(refTag))
+		let opened = match Sm4GcmOpen(key, nonce, sealed, aad) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e.ToString())
+				return
+			}
+		}
+		t.Assert(ConstantTimeEqual(opened, pt), "SM4-GCM round-trip mismatch for sz=${sz}")
+	}
 }

@@ -1,0 +1,257 @@
+//! GM/T 0002-2012 SM4 ECB, CBC, and CTR modes with 4-block interleaved batching
+//! and `core.simd.U8x16` block XOR.
+
+/// Encrypts `plaintext` with SM4-ECB using PKCS#7 padding (4-block interleaved batch path).
+pub fun Sm4EcbEncrypt(key: List[U8], plaintext: List[U8]) -> List[U8] ! GmError {
+	let cipher = try Sm4Cipher.New(key)
+	var rk = cipher.rk
+	let n = plaintext.Len()
+	let rem = n % 16
+	let padLen = 16 - rem
+	let outLen = n + padLen
+	let out = ZeroBytes(outLen)
+	let fullEnd = n - rem
+	var off: I64 = 0
+	// SAFETY: `out` has `outLen >= fullEnd + 16`, `plaintext` has `>= fullEnd`, and `rk` has 32 elements; `fixed` pins both buffers.
+	unsafe {
+		let rkp = rk.AsPtr()
+		fixed (out) {
+			let op = out.AsPtr()
+			fixed (plaintext) {
+				let pp = plaintext.AsPtr()
+				for off + 64 <= fullEnd {
+					var b0 = Sm4LoadWordsPtr(pp + off)
+					var b1 = Sm4LoadWordsPtr(pp + off + 16)
+					var b2 = Sm4LoadWordsPtr(pp + off + 32)
+					var b3 = Sm4LoadWordsPtr(pp + off + 48)
+					Sm4Crypt4BlocksPtr(rkp, &b0, &b1, &b2, &b3)
+					Sm4StoreWordsPtr(b0, op + off)
+					Sm4StoreWordsPtr(b1, op + off + 16)
+					Sm4StoreWordsPtr(b2, op + off + 32)
+					Sm4StoreWordsPtr(b3, op + off + 48)
+					off += 64
+				}
+				for off < fullEnd {
+					let w = Sm4CryptWordsPtr(rkp, Sm4LoadWordsPtr(pp + off))
+					Sm4StoreWordsPtr(w, op + off)
+					off += 16
+				}
+			}
+			var tail: Array[U8, 16] = Array.Zero()
+			var i: I64 = 0
+			for i < rem {
+				tail[i] = plaintext[fullEnd + i]
+				i += 1
+			}
+			for i < 16 {
+				tail[i] = padLen as U8
+				i += 1
+			}
+			let tw = Sm4CryptWordsPtr(rkp, Sm4LoadWordsPtr(tail.AsPtr()))
+			Sm4StoreWordsPtr(tw, op + fullEnd)
+		}
+	}
+	.Ok(out)
+}
+
+/// Decrypts SM4-ECB ciphertext and strips PKCS#7 padding (4-block interleaved batch path).
+pub fun Sm4EcbDecrypt(key: List[U8], ciphertext: List[U8]) -> List[U8] ! GmError {
+	let cipher = try Sm4Cipher.New(key)
+	let n = ciphertext.Len()
+	if n == 0 || n % 16 != 0 {
+		return .Err(GmError.New(.InvalidCiphertext, "sm4-ecb: ciphertext length must be a positive multiple of 16"))
+	}
+	var drk = cipher.drk
+	let plainPadded = ZeroBytes(n)
+	var off: I64 = 0
+	// SAFETY: `plainPadded` and `ciphertext` both have length `n` (multiple of 16), and `drk` has 32 elements; `fixed` pins both buffers.
+	unsafe {
+		let drkp = drk.AsPtr()
+		fixed (plainPadded) {
+			let op = plainPadded.AsPtr()
+			fixed (ciphertext) {
+				let cp = ciphertext.AsPtr()
+				for off + 64 <= n {
+					var b0 = Sm4LoadWordsPtr(cp + off)
+					var b1 = Sm4LoadWordsPtr(cp + off + 16)
+					var b2 = Sm4LoadWordsPtr(cp + off + 32)
+					var b3 = Sm4LoadWordsPtr(cp + off + 48)
+					Sm4Crypt4BlocksPtr(drkp, &b0, &b1, &b2, &b3)
+					Sm4StoreWordsPtr(b0, op + off)
+					Sm4StoreWordsPtr(b1, op + off + 16)
+					Sm4StoreWordsPtr(b2, op + off + 32)
+					Sm4StoreWordsPtr(b3, op + off + 48)
+					off += 64
+				}
+				for off < n {
+					let w = Sm4CryptWordsPtr(drkp, Sm4LoadWordsPtr(cp + off))
+					Sm4StoreWordsPtr(w, op + off)
+					off += 16
+				}
+			}
+		}
+	}
+	Pkcs7Unpad(plainPadded, 16)
+}
+
+/// Encrypts `plaintext` with SM4-CBC using a 16-byte `iv` and PKCS#7 padding.
+pub fun Sm4CbcEncrypt(key: List[U8], iv: List[U8], plaintext: List[U8]) -> List[U8] ! GmError {
+	if iv.Len() != 16 {
+		return .Err(GmError.New(.InvalidInput, "sm4-cbc: iv must be 16 bytes"))
+	}
+	let cipher = try Sm4Cipher.New(key)
+	let padded = try Pkcs7Pad(plaintext, 16)
+	let out = ZeroBytes(padded.Len())
+	var rk = cipher.rk
+	var prev: Array[U8, 16] = Array.Zero()
+	var k: I64 = 0
+	for k < 16 {
+		prev[k] = iv[k]
+		k += 1
+	}
+	var xored: Array[U8, 16] = Array.Zero()
+	var off: I64 = 0
+	// SAFETY: `padded` and `out` have identical length (multiple of 16), `prev`/`xored` are 16 bytes, `rk` has 32 elements; `fixed` pins buffers.
+	unsafe {
+		let rkp = rk.AsPtr()
+		fixed (out) {
+			let op = out.AsPtr()
+			fixed (padded) {
+				let pp = padded.AsPtr()
+				for off < padded.Len() {
+					Sm4XorBlockSimd(xored.AsPtr(), pp + off, prev.AsPtr())
+					let w = Sm4CryptWordsPtr(rkp, Sm4LoadWordsPtr(xored.AsPtr()))
+					Sm4StoreWordsPtr(w, op + off)
+					Sm4StoreWordsPtr(w, prev.AsPtr())
+					off += 16
+				}
+			}
+		}
+	}
+	.Ok(out)
+}
+
+/// Decrypts SM4-CBC ciphertext using a 16-byte `iv` and strips PKCS#7 padding.
+pub fun Sm4CbcDecrypt(key: List[U8], iv: List[U8], ciphertext: List[U8]) -> List[U8] ! GmError {
+	if iv.Len() != 16 {
+		return .Err(GmError.New(.InvalidInput, "sm4-cbc: iv must be 16 bytes"))
+	}
+	let n = ciphertext.Len()
+	if n == 0 || n % 16 != 0 {
+		return .Err(GmError.New(.InvalidCiphertext, "sm4-cbc: ciphertext length must be a positive multiple of 16"))
+	}
+	let cipher = try Sm4Cipher.New(key)
+	let plainPadded = ZeroBytes(n)
+	var drk = cipher.drk
+	var prev: Array[U8, 16] = Array.Zero()
+	var k: I64 = 0
+	for k < 16 {
+		prev[k] = iv[k]
+		k += 1
+	}
+	var dec: Array[U8, 16] = Array.Zero()
+	var off: I64 = 0
+	// SAFETY: `ciphertext` and `plainPadded` have length `n` (multiple of 16), `prev`/`dec` are 16 bytes, `drk` has 32 elements; `fixed` pins buffers.
+	unsafe {
+		let drkp = drk.AsPtr()
+		fixed (plainPadded) {
+			let op = plainPadded.AsPtr()
+			fixed (ciphertext) {
+				let cp = ciphertext.AsPtr()
+				for off < n {
+					let w = Sm4CryptWordsPtr(drkp, Sm4LoadWordsPtr(cp + off))
+					Sm4StoreWordsPtr(w, dec.AsPtr())
+					Sm4XorBlockSimd(op + off, dec.AsPtr(), prev.AsPtr())
+					var j: I64 = 0
+					for j < 16 {
+						prev[j] = cp[off + j]
+						j += 1
+					}
+					off += 16
+				}
+			}
+		}
+	}
+	Pkcs7Unpad(plainPadded, 16)
+}
+
+fun IncrementBe128Words(var ctr: Sm4Words) -> Sm4Words {
+	ctr.w3 = ctr.w3 + 1u32
+	if ctr.w3 == 0u32 {
+		ctr.w2 = ctr.w2 + 1u32
+		if ctr.w2 == 0u32 {
+			ctr.w1 = ctr.w1 + 1u32
+			if ctr.w1 == 0u32 {
+				ctr.w0 = ctr.w0 + 1u32
+			}
+		}
+	}
+	ctr
+}
+
+/// Encrypts or decrypts `data` with SM4-CTR using a 16-byte initial counter `iv` (4-block interleaved batch path).
+pub fun Sm4CtrCrypt(key: List[U8], iv: List[U8], data: List[U8]) -> List[U8] ! GmError {
+	if iv.Len() != 16 {
+		return .Err(GmError.New(.InvalidInput, "sm4-ctr: iv must be 16 bytes"))
+	}
+	let cipher = try Sm4Cipher.New(key)
+	let n = data.Len()
+	let out = ZeroBytes(n)
+	if n == 0 { return .Ok(out) }
+	var rk = cipher.rk
+	var ctr = Sm4Words{
+		w0: ReadBeU32(iv, 0)
+		w1: ReadBeU32(iv, 4)
+		w2: ReadBeU32(iv, 8)
+		w3: ReadBeU32(iv, 12)
+	}
+	var ks: Array[U8, 16] = Array.Zero()
+	var off: I64 = 0
+	// SAFETY: `out` and `data` both have length `n`, `ks` is 16 bytes, `rk` has 32 elements; `fixed` pins both buffers.
+	unsafe {
+		let rkp = rk.AsPtr()
+		fixed (out) {
+			let op = out.AsPtr()
+			fixed (data) {
+				let dp = data.AsPtr()
+				for off + 64 <= n {
+					var b0 = ctr
+					ctr = IncrementBe128Words(var ctr)
+					var b1 = ctr
+					ctr = IncrementBe128Words(var ctr)
+					var b2 = ctr
+					ctr = IncrementBe128Words(var ctr)
+					var b3 = ctr
+					ctr = IncrementBe128Words(var ctr)
+					Sm4Crypt4BlocksPtr(rkp, &b0, &b1, &b2, &b3)
+					Sm4StoreWordsPtr(b0, ks.AsPtr())
+					Sm4XorBlockSimd(op + off, dp + off, ks.AsPtr())
+					Sm4StoreWordsPtr(b1, ks.AsPtr())
+					Sm4XorBlockSimd(op + off + 16, dp + off + 16, ks.AsPtr())
+					Sm4StoreWordsPtr(b2, ks.AsPtr())
+					Sm4XorBlockSimd(op + off + 32, dp + off + 32, ks.AsPtr())
+					Sm4StoreWordsPtr(b3, ks.AsPtr())
+					Sm4XorBlockSimd(op + off + 48, dp + off + 48, ks.AsPtr())
+					off += 64
+				}
+				for off + 16 <= n {
+					let w = Sm4CryptWordsPtr(rkp, ctr)
+					ctr = IncrementBe128Words(var ctr)
+					Sm4StoreWordsPtr(w, ks.AsPtr())
+					Sm4XorBlockSimd(op + off, dp + off, ks.AsPtr())
+					off += 16
+				}
+				if off < n {
+					let w = Sm4CryptWordsPtr(rkp, ctr)
+					Sm4StoreWordsPtr(w, ks.AsPtr())
+					var i: I64 = 0
+					for off + i < n {
+						op[off + i] = dp[off + i] ^ ks[i]
+						i += 1
+					}
+				}
+			}
+		}
+	}
+	.Ok(out)
+}

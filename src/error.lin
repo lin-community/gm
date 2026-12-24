@@ -6,9 +6,39 @@ pub enum GmErrorKind {
 	InvalidSignature
 	InvalidInput
 	AuthFailed
+	Internal
 }
 
-def GmErrorKind: ToString {
+def GmErrorKind: Eq, ToString {
+	pub fun Eq(self, other: GmErrorKind) -> Bool {
+		match self {
+			.InvalidKey => match other {
+				.InvalidKey => true
+				_ => false
+			}
+			.InvalidCiphertext => match other {
+				.InvalidCiphertext => true
+				_ => false
+			}
+			.InvalidSignature => match other {
+				.InvalidSignature => true
+				_ => false
+			}
+			.InvalidInput => match other {
+				.InvalidInput => true
+				_ => false
+			}
+			.AuthFailed => match other {
+				.AuthFailed => true
+				_ => false
+			}
+			.Internal => match other {
+				.Internal => true
+				_ => false
+			}
+		}
+	}
+
 	pub fun ToString(self) -> String {
 		match self {
 			.InvalidKey => "invalid_key"
@@ -16,6 +46,7 @@ def GmErrorKind: ToString {
 			.InvalidSignature => "invalid_signature"
 			.InvalidInput => "invalid_input"
 			.AuthFailed => "auth_failed"
+			.Internal => "internal"
 		}
 	}
 }
@@ -31,7 +62,11 @@ def GmError {
 	}
 }
 
-def GmError: ToString {
+def GmError: Eq, ToString {
+	pub fun Eq(self, other: GmError) -> Bool {
+		self.kind.Eq(other.kind) && self.message == other.message
+	}
+
 	pub fun ToString(self) -> String {
 		self.kind.ToString() + ": " + self.message
 	}
@@ -39,39 +74,15 @@ def GmError: ToString {
 
 /// Seals plaintext under SM4-GCM returning a structured `GmError`.
 pub fun Sm4GcmSealChecked(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! GmError {
-	if key.Len() != 16 {
-		return .Err(GmError.New(.InvalidKey, "sm4-gcm: key must be 16 bytes"))
-	}
-	if nonce.Len() != 12 {
-		return .Err(GmError.New(.InvalidInput, "sm4-gcm: nonce must be 12 bytes"))
-	}
-	match Sm4GcmSeal(key, nonce, plaintext, aad) {
-		.Ok(ct) => .Ok(ct)
-		.Err(msg) => .Err(GmError.New(.InvalidInput, msg))
-	}
+	Sm4GcmSeal(key, nonce, plaintext, aad)
 }
 
 /// Opens SM4-GCM ciphertext returning a structured `GmError`.
 pub fun Sm4GcmOpenChecked(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! GmError {
-	if key.Len() != 16 {
-		return .Err(GmError.New(.InvalidKey, "sm4-gcm: key must be 16 bytes"))
-	}
-	if nonce.Len() != 12 {
-		return .Err(GmError.New(.InvalidInput, "sm4-gcm: nonce must be 12 bytes"))
-	}
-	if ciphertextWithTag.Len() < 16 {
-		return .Err(GmError.New(.InvalidCiphertext, "sm4-gcm: ciphertext shorter than 16-byte tag"))
-	}
-	match Sm4GcmOpen(key, nonce, ciphertextWithTag, aad) {
-		.Ok(pt) => .Ok(pt)
-		.Err(msg) => .Err(GmError.New(.AuthFailed, msg))
-	}
+	Sm4GcmOpen(key, nonce, ciphertextWithTag, aad)
 }
 
 /// Signs `msg` with SM2 returning a structured `GmError`.
 pub fun Sm2SignChecked(privKey: Sm2PrivateKey, userId: List[U8], msg: List[U8]) -> Sm2Signature ! GmError {
-	match Sm2Sign(privKey, userId, msg) {
-		.Ok(sig) => .Ok(sig)
-		.Err(msgErr) => .Err(GmError.New(.InvalidSignature, msgErr))
-	}
+	Sm2Sign(privKey, userId, msg)
 }

@@ -1,10 +1,14 @@
 import std.crypto
 import std.rand
 
-pub fun ComputeZA(userId: List[U8], pubKey: Sm2PublicKey) -> List[U8] ! String {
-	if !pubKey.IsValid() { return .Err("sm2: invalid public key") }
+pub fun ComputeZA(userId: List[U8], pubKey: Sm2PublicKey) -> List[U8] ! GmError {
+	if !pubKey.IsValid() {
+		return .Err(GmError.New(.InvalidKey, "sm2: invalid public key"))
+	}
 	let bitLen = userId.Len() * 8
-	if bitLen > 65535 { return .Err("sm2: user ID too long (max 8191 bytes)") }
+	if bitLen > 65535 {
+		return .Err(GmError.New(.InvalidInput, "sm2: user ID too long (max 8191 bytes)"))
+	}
 
 	var h = Sm3Hasher.New()
 	let entl: List[U8] = [(bitLen >> 8 & 0xFF) as U8, (bitLen & 0xFF) as U8]
@@ -19,7 +23,7 @@ pub fun ComputeZA(userId: List[U8], pubKey: Sm2PublicKey) -> List[U8] ! String {
 	.Ok(h.Finalize())
 }
 
-fun Sm2DigestMessage(userId: List[U8], pubKey: Sm2PublicKey, msg: List[U8]) -> U256 ! String {
+fun Sm2DigestMessage(userId: List[U8], pubKey: Sm2PublicKey, msg: List[U8]) -> U256 ! GmError {
 	let za = try ComputeZA(userId, pubKey)
 	var h = Sm3Hasher.New()
 	h.Write(za)
@@ -27,7 +31,7 @@ fun Sm2DigestMessage(userId: List[U8], pubKey: Sm2PublicKey, msg: List[U8]) -> U
 	U256.FromBeBytes(h.Finalize())
 }
 
-fun Sm2SignCore(privKey: Sm2PrivateKey, e: U256, var k: U256) -> Sm2Signature ! String {
+fun Sm2SignCore(privKey: Sm2PrivateKey, e: U256, var k: U256) -> Sm2Signature ! GmError {
 	defer {
 		k.Zeroize()
 	}
@@ -37,14 +41,16 @@ fun Sm2SignCore(privKey: Sm2PrivateKey, e: U256, var k: U256) -> Sm2Signature ! 
 	}
 	let n = Sm2CurveN()
 	if k.IsZero() || k.Cmp(n) >= 0 {
-		return .Err("sm2: nonce k must satisfy 1 <= k <= n - 1")
+		return .Err(GmError.New(.InvalidInput, "sm2: nonce k must satisfy 1 <= k <= n - 1"))
 	}
 	let p1 = ScalarBaseMultAffine(k)
-	if p1.infinity { return .Err("sm2: [k]G is at infinity") }
+	if p1.infinity {
+		return .Err(GmError.New(.InvalidSignature, "sm2: [k]G is at infinity"))
+	}
 
 	let r = FnAdd(e, p1.x)
 	if r.IsZero() || FnAdd(r, k).IsZero() {
-		return .Err("sm2: degenerate nonce produced r == 0 or r + k == n")
+		return .Err(GmError.New(.InvalidSignature, "sm2: degenerate nonce produced r == 0 or r + k == n"))
 	}
 
 	var dPlus1Inv = FnInv(FnAdd(priv.d, U256.One()))
@@ -56,19 +62,21 @@ fun Sm2SignCore(privKey: Sm2PrivateKey, e: U256, var k: U256) -> Sm2Signature ! 
 		rd.Zeroize()
 	}
 	let s = FnMul(dPlus1Inv, FnSub(k, rd))
-	if s.IsZero() { return .Err("sm2: degenerate nonce produced s == 0") }
+	if s.IsZero() {
+		return .Err(GmError.New(.InvalidSignature, "sm2: degenerate nonce produced s == 0"))
+	}
 	.Ok(Sm2Signature{ r: r; s: s })
 }
 
 /// Deterministically signs `msg` with `userId` and explicit 32-byte nonce `kBytes` (GM/T 0003.2).
-pub fun Sm2SignWithK(privKey: Sm2PrivateKey, userId: List[U8], msg: List[U8], kBytes: List[U8]) -> Sm2Signature ! String {
+pub fun Sm2SignWithK(privKey: Sm2PrivateKey, userId: List[U8], msg: List[U8], kBytes: List[U8]) -> Sm2Signature ! GmError {
 	let e = try Sm2DigestMessage(userId, privKey.pubKey, msg)
 	var k = try U256.FromBeBytes(kBytes)
 	Sm2SignCore(privKey, e, var k)
 }
 
 /// Signs `msg` with `userId` using OS CSPRNG randomness (GM/T 0003.2).
-pub fun Sm2Sign(privKey: Sm2PrivateKey, userId: List[U8], msg: List[U8]) -> Sm2Signature ! String {
+pub fun Sm2Sign(privKey: Sm2PrivateKey, userId: List[U8], msg: List[U8]) -> Sm2Signature ! GmError {
 	let e = try Sm2DigestMessage(userId, privKey.pubKey, msg)
 	let n = Sm2CurveN()
 	var attempts: I64 = 0
@@ -79,7 +87,7 @@ pub fun Sm2Sign(privKey: Sm2PrivateKey, userId: List[U8], msg: List[U8]) -> Sm2S
 		}
 		attempts += 1
 	}
-	.Err("sm2: failed to generate valid signature")
+	.Err(GmError.New(.Internal, "sm2: failed to generate valid signature"))
 }
 
 /// Verifies an SM2 signature over `msg` with `userId` (GM/T 0003.2).
@@ -156,24 +164,32 @@ fun IsAllZeroBytes(data: List[U8]) -> Bool {
 	acc == 0 as U8
 }
 
-fun Sm2EncryptCore(pubKey: Sm2PublicKey, plaintext: List[U8], var k: U256, mode: Sm2CipherMode) -> List[U8] ! String {
+fun Sm2EncryptCore(pubKey: Sm2PublicKey, plaintext: List[U8], var k: U256, mode: Sm2CipherMode) -> List[U8] ! GmError {
 	defer {
 		k.Zeroize()
 	}
-	if !pubKey.IsValid() { return .Err("sm2: invalid recipient public key") }
-	if plaintext.Len() == 0 { return .Err("sm2: plaintext must not be empty") }
+	if !pubKey.IsValid() {
+		return .Err(GmError.New(.InvalidKey, "sm2: invalid recipient public key"))
+	}
+	if plaintext.Len() == 0 {
+		return .Err(GmError.New(.InvalidInput, "sm2: plaintext must not be empty"))
+	}
 	let n = Sm2CurveN()
 	if k.IsZero() || k.Cmp(n) >= 0 {
-		return .Err("sm2: nonce k must satisfy 1 <= k <= n - 1")
+		return .Err(GmError.New(.InvalidInput, "sm2: nonce k must satisfy 1 <= k <= n - 1"))
 	}
 
 	let c1Pt = ScalarBaseMultAffine(k)
-	if c1Pt.infinity { return .Err("sm2: [k]G is at infinity") }
+	if c1Pt.infinity {
+		return .Err(GmError.New(.InvalidInput, "sm2: [k]G is at infinity"))
+	}
 	var sPt = ScalarMultAffine(k, pubKey.x, pubKey.y)
 	defer {
 		sPt = AffinePoint{ x: U256.Zero(); y: U256.Zero(); infinity: true }
 	}
-	if sPt.infinity { return .Err("sm2: [k]PB is at infinity") }
+	if sPt.infinity {
+		return .Err(GmError.New(.InvalidKey, "sm2: [k]PB is at infinity"))
+	}
 
 	let x2 = sPt.x.ToBeBytes()
 	defer {
@@ -198,7 +214,9 @@ fun Sm2EncryptCore(pubKey: Sm2PublicKey, plaintext: List[U8], var k: U256, mode:
 	defer {
 		ZeroizeSensitiveBytes(t)
 	}
-	if IsAllZeroBytes(t) { return .Err("sm2: KDF derived all-zero mask") }
+	if IsAllZeroBytes(t) {
+		return .Err(GmError.New(.InvalidInput, "sm2: KDF derived all-zero mask"))
+	}
 
 	let c2: List[U8] = []
 	var i: I64 = 0
@@ -240,15 +258,19 @@ fun Sm2EncryptCore(pubKey: Sm2PublicKey, plaintext: List[U8], var k: U256, mode:
 }
 
 /// Deterministically encrypts `plaintext` with an explicit 32-byte nonce `kBytes` (GM/T 0003.4).
-pub fun Sm2EncryptWithK(pubKey: Sm2PublicKey, plaintext: List[U8], kBytes: List[U8], mode: Sm2CipherMode) -> List[U8] ! String {
+pub fun Sm2EncryptWithK(pubKey: Sm2PublicKey, plaintext: List[U8], kBytes: List[U8], mode: Sm2CipherMode) -> List[U8] ! GmError {
 	var k = try U256.FromBeBytes(kBytes)
 	Sm2EncryptCore(pubKey, plaintext, var k, mode)
 }
 
 /// Encrypts `plaintext` for `pubKey` using OS CSPRNG randomness (GM/T 0003.4).
-pub fun Sm2Encrypt(pubKey: Sm2PublicKey, plaintext: List[U8], mode: Sm2CipherMode) -> List[U8] ! String {
-	if !pubKey.IsValid() { return .Err("sm2: invalid recipient public key") }
-	if plaintext.Len() == 0 { return .Err("sm2: plaintext must not be empty") }
+pub fun Sm2Encrypt(pubKey: Sm2PublicKey, plaintext: List[U8], mode: Sm2CipherMode) -> List[U8] ! GmError {
+	if !pubKey.IsValid() {
+		return .Err(GmError.New(.InvalidKey, "sm2: invalid recipient public key"))
+	}
+	if plaintext.Len() == 0 {
+		return .Err(GmError.New(.InvalidInput, "sm2: plaintext must not be empty"))
+	}
 	let n = Sm2CurveN()
 	var attempts: I64 = 0
 	for attempts < 64 {
@@ -258,37 +280,44 @@ pub fun Sm2Encrypt(pubKey: Sm2PublicKey, plaintext: List[U8], mode: Sm2CipherMod
 		}
 		attempts += 1
 	}
-	.Err("sm2: failed to encrypt plaintext")
+	.Err(GmError.New(.Internal, "sm2: failed to encrypt plaintext"))
 }
 
 /// Decrypts an SM2 ciphertext (supports both uncompressed 65-byte and compressed 33-byte `C1`).
-pub fun Sm2Decrypt(privKey: Sm2PrivateKey, ciphertext: List[U8], mode: Sm2CipherMode) -> List[U8] ! String {
+pub fun Sm2Decrypt(privKey: Sm2PrivateKey, ciphertext: List[U8], mode: Sm2CipherMode) -> List[U8] ! GmError {
 	var priv = privKey
 	defer {
 		priv.Zeroize()
 	}
-	if ciphertext.Len() == 0 { return .Err("sm2: empty ciphertext") }
+	if ciphertext.Len() == 0 {
+		return .Err(GmError.New(.InvalidCiphertext, "sm2: empty ciphertext"))
+	}
 	let c1Len = if ciphertext[0] == 0x04 as U8 {
 		65
 	} else if ciphertext[0] == 0x02 as U8 || ciphertext[0] == 0x03 as U8 {
 		33
 	} else {
-		return .Err("sm2: invalid C1 point prefix")
+		return .Err(GmError.New(.InvalidCiphertext, "sm2: invalid C1 point prefix"))
 	}
 
-	if ciphertext.Len() <= c1Len + 32 { return .Err("sm2: ciphertext too short") }
+	if ciphertext.Len() <= c1Len + 32 {
+		return .Err(GmError.New(.InvalidCiphertext, "sm2: ciphertext too short"))
+	}
 
-	let c1Bytes: List[U8] = []
+	let c1Bytes = List[U8].WithCapacity(c1Len)
 	var i: I64 = 0
 	for i < c1Len {
 		c1Bytes.Push(ciphertext[i])
 		i += 1
 	}
-	let c1 = try Sm2PublicKey.FromBytes(c1Bytes)
+	let c1 = match Sm2PublicKey.FromBytes(c1Bytes) {
+		.Ok(pk) => pk
+		.Err(e) => return .Err(GmError.New(.InvalidCiphertext, e.message))
+	}
 
 	let c2Len = ciphertext.Len() - c1Len - 32
-	let c2: List[U8] = []
-	let c3: List[U8] = []
+	let c2 = List[U8].WithCapacity(c2Len)
+	let c3 = List[U8].WithCapacity(32)
 	match mode {
 		.C1C3C2 => {
 			i = c1Len
@@ -318,7 +347,9 @@ pub fun Sm2Decrypt(privKey: Sm2PrivateKey, ciphertext: List[U8], mode: Sm2Cipher
 	defer {
 		sPt = AffinePoint{ x: U256.Zero(); y: U256.Zero(); infinity: true }
 	}
-	if sPt.infinity { return .Err("sm2: [d]C1 is at infinity") }
+	if sPt.infinity {
+		return .Err(GmError.New(.InvalidCiphertext, "sm2: [d]C1 is at infinity"))
+	}
 
 	let x2 = sPt.x.ToBeBytes()
 	defer {
@@ -342,9 +373,11 @@ pub fun Sm2Decrypt(privKey: Sm2PrivateKey, ciphertext: List[U8], mode: Sm2Cipher
 	defer {
 		ZeroizeSensitiveBytes(t)
 	}
-	if IsAllZeroBytes(t) { return .Err("sm2: KDF derived all-zero mask") }
+	if IsAllZeroBytes(t) {
+		return .Err(GmError.New(.InvalidCiphertext, "sm2: KDF derived all-zero mask"))
+	}
 
-	let plain: List[U8] = []
+	let plain = List[U8].WithCapacity(c2Len)
 	i = 0
 	for i < c2Len {
 		plain.Push(c2[i] ^ t[i])
@@ -358,7 +391,7 @@ pub fun Sm2Decrypt(privKey: Sm2PrivateKey, ciphertext: List[U8], mode: Sm2Cipher
 	let u = h.Finalize()
 
 	if !ConstantTimeEqual(u, c3) {
-		return .Err("sm2: ciphertext integrity check failed")
+		return .Err(GmError.New(.AuthFailed, "sm2: ciphertext integrity check failed"))
 	}
 	.Ok(plain)
 }

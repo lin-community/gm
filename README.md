@@ -1,6 +1,6 @@
 # gm
 
-Pure-Lin Chinese National Cryptography (国密) library implementing **SM3**, **SM4**, and **SM2** with **zero third-party dependencies** and zero FFI (`[pure]`). It uses only the Lin 0.21.0 standard library (`std.crypto` for `ConstantTimeEq`/`Zeroize`, `std.rand` for OS CSPRNG).
+Pure-Lin Chinese National Cryptography (国密) library implementing **SM3**, **SM4**, and **SM2** with **zero third-party dependencies** and zero FFI (`[pure]`). It uses only the Lin 0.21.0 standard library and core primitives (`std.crypto` for `ConstantTimeEq`/`Zeroize`, `std.rand` for OS CSPRNG, `core.simd.U8x16` for block XOR, and `core.cpu.Clmul64` for optional hardware GHASH acceleration with constant-time software fallback).
 
 ## Features & Standards
 
@@ -11,13 +11,13 @@ Pure-Lin Chinese National Cryptography (国密) library implementing **SM3**, **
   - `Pbkdf2Sm3` (RFC 8018)
   - `HkdfExtractSm3` / `HkdfExpandSm3` / `HkdfSm3` (RFC 5869)
   - `ConstantTimeEqual`, `StringToBytes`, `BytesToString`, `BytesToHex`, `HexToBytes`
-- **SM4 (GM/T 0002-2012 / GB/T 32907-2016 & RFC 8998)** — `src/sm4.lin`
-  - 128-bit block cipher `Sm4Cipher` (`New`, `EncryptBlock`, `DecryptBlock`, `EncryptBlockRepeated`) with algebraically generated GF(2^8) S-box
-  - `Sm4EcbEncrypt` / `Sm4EcbDecrypt` (PKCS#7)
-  - `Sm4CbcEncrypt` / `Sm4CbcDecrypt` (PKCS#7)
-  - `Sm4CtrCrypt`
-  - **SM4-GCM AEAD (RFC 8998 / NIST SP 800-38D)**: `Sm4GcmSeal` / `Sm4GcmOpen` require a 12-byte nonce and emit/verify the full 16-byte tag; additive `Sm4GcmSealWithTagLen` / `Sm4GcmOpenWithTagLen` support truncated 12..16-byte tags, with internal branchless constant-time GF(2^128)/GHASH (masked 4-bit Shoup table lookup) and constant-time tag verification (`std.crypto.ConstantTimeEq`)
-- **SM2 (GM/T 0003-2012 / GB/T 32918-2016)** — `src/sm2.lin`
+- **SM4 (GM/T 0002-2012 / GB/T 32907-2016 & RFC 8998)** — `src/sm4_block.lin`, `src/sm4_modes.lin`, `src/sm4_gcm.lin`
+  - 128-bit block cipher `Sm4Cipher` (`New`, `EncryptBlock`, `DecryptBlock`, `EncryptBlockInto`, `DecryptBlockInto`, `EncryptBlockRepeated`) with compact `.rodata` `Slice[U32]` `SM4_T0` table and algebraically generated GF(2^8) S-box
+  - `Sm4EcbEncrypt` / `Sm4EcbDecrypt` (PKCS#7, 4-block interleaved batching)
+  - `Sm4CbcEncrypt` / `Sm4CbcDecrypt` (PKCS#7, `core.simd.U8x16` XOR)
+  - `Sm4CtrCrypt` (4-block interleaved batching + `core.simd.U8x16` XOR)
+  - **SM4-GCM AEAD (RFC 8998 / NIST SP 800-38D)**: `Sm4GcmSeal` / `Sm4GcmOpen` require a 12-byte nonce and emit/verify the full 16-byte tag; additive `Sm4GcmSealWithTagLen` / `Sm4GcmOpenWithTagLen` support truncated 12..16-byte tags, with hardware-accelerated reflected GHASH (`core.cpu.Clmul64` on `PCLMULQDQ`/`PMULL`) and branchless constant-time GF(2^128) Shoup 4-bit table fallback, plus zero-copy tag verification and 4-block interleaved GCTR
+- **SM2 (GM/T 0003-2012 / GB/T 32918-2016)** — `src/sm2_fe.lin`, `src/sm2_ec.lin`, `src/sm2_keys.lin`, `src/sm2.lin`
   - Fixed-width 256-bit unsigned modular arithmetic (`U256`) using Lin 0.21.0 native `U128` 64×64→128-bit field multiplication (`FpMul`) with fast Solinas prime reduction modulo `sm2p256v1` prime `p`
   - Jacobian projective point arithmetic (`sm2p256v1`), on-curve validation (`Sm2IsOnCurve`), uncompressed (`04||x||y`) & compressed (`02/03||x`) SEC1 point codecs
   - `Sm2PrivateKey` (`GenerateKey` via `std.rand` OS CSPRNG, `FromBytes`, `ToBytes`, `PublicKey`, `Zeroize`) & `Sm2PublicKey`
@@ -25,6 +25,7 @@ Pure-Lin Chinese National Cryptography (国密) library implementing **SM3**, **
   - `ComputeZA` and `Sm2DefaultUserId()` (`"1234567812345678"`)
   - Digital signatures (GM/T 0003.2): `Sm2Sign`, `Sm2SignWithK`, `Sm2Verify`, raw 64-byte (`r||s`) & strict ASN.1 DER (`Sm2Signature.ToDerBytes` / `FromDerBytes`)
   - Public-key encryption (GM/T 0003.4): `Sm2Encrypt`, `Sm2EncryptWithK`, `Sm2Decrypt` supporting both standard `C1C3C2` and legacy `C1C2C3` layouts
+- **Structured Errors (`src/error.lin`)**: All fallible public APIs return `! GmError` (`GmError{ kind: GmErrorKind; message: String }`, with `Eq` and `ToString` on both `GmErrorKind` and `GmError`). Variants: `InvalidKey`, `InvalidCiphertext`, `InvalidSignature`, `InvalidInput`, `AuthFailed`, `Internal`.
 
 ## Installation
 
@@ -32,7 +33,7 @@ Add `gm` to your `lin.toml`:
 
 ```toml
 [dependencies]
-"lin-community/gm" = "0.2.0"
+"lin-community/gm" = "0.3.0"
 ```
 
 ## Quick Start

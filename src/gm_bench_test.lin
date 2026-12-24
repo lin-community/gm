@@ -43,6 +43,23 @@ fun BenchSm4EcbEncrypt_1KB(b: ^testing.Bench) {
 }
 
 @Bench
+fun BenchSm4EcbEncrypt_64KB(b: ^testing.Bench) {
+	let key = GmBenchPayload(16)
+	let pt = GmBenchPayload(65536)
+	b.SetBytes(65536)
+	b.Iter(() => { b.Keep(Sm4EcbEncrypt(key, pt)) })
+}
+
+@Bench
+fun BenchSm4CtrCrypt_1KB(b: ^testing.Bench) {
+	let key = GmBenchPayload(16)
+	let iv = GmBenchPayload(16)
+	let pt = GmBenchPayload(1024)
+	b.SetBytes(1024)
+	b.Iter(() => { b.Keep(Sm4CtrCrypt(key, iv, pt)) })
+}
+
+@Bench
 fun BenchSm4GcmSeal_1KB(b: ^testing.Bench) {
 	let key = GmBenchPayload(16)
 	let nonce = GmBenchPayload(12)
@@ -50,6 +67,30 @@ fun BenchSm4GcmSeal_1KB(b: ^testing.Bench) {
 	let aad = GmBenchPayload(16)
 	b.SetBytes(1024)
 	b.Iter(() => { b.Keep(Sm4GcmSeal(key, nonce, pt, aad)) })
+}
+
+@Bench
+fun BenchSm4GcmSeal_64KB(b: ^testing.Bench) {
+	let key = GmBenchPayload(16)
+	let nonce = GmBenchPayload(12)
+	let pt = GmBenchPayload(65536)
+	let aad = GmBenchPayload(16)
+	b.SetBytes(65536)
+	b.Iter(() => { b.Keep(Sm4GcmSeal(key, nonce, pt, aad)) })
+}
+
+@Bench
+fun BenchSm4GcmOpen_1KB(b: ^testing.Bench) {
+	let key = GmBenchPayload(16)
+	let nonce = GmBenchPayload(12)
+	let pt = GmBenchPayload(1024)
+	let aad = GmBenchPayload(16)
+	let ct = match Sm4GcmSeal(key, nonce, pt, aad) {
+		.Ok(v) => v
+		.Err(_) => return
+	}
+	b.SetBytes(1024)
+	b.Iter(() => { b.Keep(Sm4GcmOpen(key, nonce, ct, aad)) })
 }
 
 @Bench

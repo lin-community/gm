@@ -83,8 +83,10 @@ def U256 {
 
 	/// Decodes a 32-byte big-endian byte list into a `U256`.
 
-	pub fun FromBeBytes(bytes: List[U8]) -> U256 ! String {
-		if bytes.Len() != 32 { return .Err("u256: expected 32 bytes") }
+	pub fun FromBeBytes(bytes: List[U8]) -> U256 ! GmError {
+		if bytes.Len() != 32 {
+			return .Err(GmError.New(.InvalidInput, "u256: expected 32 bytes"))
+		}
 		.Ok(U256{
 			w3: ReadBeU64(bytes, 0)
 			w2: ReadBeU64(bytes, 8)
@@ -452,11 +454,13 @@ fun FpInv(a: U256) -> U256 {
 	FpMul(FpSqrN(r, 2), a)
 }
 
-fun FpSqrt(a: U256) -> U256 ! String {
+fun FpSqrt(a: U256) -> U256 ! GmError {
 	// p == 3 (mod 4), so sqrt(a) = a^((p + 1) / 4) mod p if a is a quadratic residue.
 	let exp = U256.FromWordsBe(0x3FFFFFFFBFFFFFFF as U64, 0xFFFFFFFFFFFFFFFF as U64, 0xFFFFFFFFC0000000 as U64, 0x4000000000000000 as U64)
 	let y = FpPow(a, exp)
-	if !FpSqr(y).Eq(a) { return .Err("sm2: field element has no square root") }
+	if !FpSqr(y).Eq(a) {
+		return .Err(GmError.New(.InvalidKey, "sm2: field element has no square root"))
+	}
 	.Ok(y)
 }
 

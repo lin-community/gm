@@ -1,12 +1,14 @@
 //! GM/T 0002-2012 SM4 block cipher, ECB/CBC/CTR modes, PKCS#7 padding,
 //! and RFC 8998 / NIST SP 800-38D SM4-GCM authenticated encryption (AEAD).
 
+import core.simd
+
 // GM/T 0002-2012 SM4 S-box in static .rodata (zero runtime construction).
 const SM4_SBOX: String = "֐\xE9\xFE\xCC\xE1=\xB7\x16\xB6\x14\xC2(\xFB,\x05+g\x9Av*\xBE\x04êD\x13&I\x86\x06\x99\x9CBP\xF4\x91\xEF\x98z3T\x0BC\xEDϬb\xE4\xB3\x1C\xA9\xC9\x08蕀ߔ\xFAu\x8F?\xA6G\x07\xA7\xFC\xF3s\x17\xBA\x83Y<\x19\xE6\x85O\xA8hk\x81\xB2qdڋ\xF8\xEB\x0FKpV\x9D5\x1E$\x0E^cXѢ%\"|;\x01!x\x87\xD4\0FW\x9F\xD3'RL6\x02\xE7\xA0\xC4Ȟ꿊\xD2@\xC78\xB5\xA3\xF7\xF2\xCE\xF9a\x15\xA1\xE0\xAE]\xA4\x9B4\x1AU\xAD\x9320\xF5\x8C\xB1\xE3\x1D\xF6\xE2.\x82f\xCA`\xC0)#\xAB\rSNo\xD5\xDB7E\xDE\xFD\x8E/\x03\xFFjrml[Q\x8D\x1B\xAF\x92\xBBݼ\x7F\x11\xD9\\A\x1F\x10Z\xD8\n\xC11\x88\xA5\xCD{\xBD-t\xD0\x12\xB8崰\x89i\x97J\x0C\x96w~e\xB9\xF1\t\xC5nƄ\x18\xF0}\xEC:\xDCM y\xEE_>\xD7\xCB9H"
 
 // GM/T 0002-2012 SM4 T0 table (T0[v] = L(Sbox(v) << 24)) in static .rodata;
 // T_i[v] = rotr32(T0[v], 8*i), cutting cache footprint 4x and eliminating byte packing.
-const SM4_T0: Array[U32, 256] = [0x8ed55b5bu32, 0xd0924242u32, 0x4deaa7a7u32, 0x06fdfbfbu32, 0xfccf3333u32, 0x65e28787u32, 0xc93df4f4u32, 0x6bb5dedeu32, 0x4e165858u32, 0x6eb4dadau32, 0x44145050u32, 0xcac10b0bu32, 0x8828a0a0u32, 0x17f8efefu32, 0x9c2cb0b0u32, 0x11051414u32, 0x872bacacu32, 0xfb669d9du32, 0xf2986a6au32, 0xae77d9d9u32, 0x822aa8a8u32, 0x46bcfafau32, 0x14041010u32, 0xcfc00f0fu32, 0x02a8aaaau32, 0x54451111u32, 0x5f134c4cu32, 0xbe269898u32, 0x6d482525u32, 0x9e841a1au32, 0x1e061818u32, 0xfd9b6666u32, 0xec9e7272u32, 0x4a430909u32, 0x10514141u32, 0x24f7d3d3u32, 0xd5934646u32, 0x53ecbfbfu32, 0xf89a6262u32, 0x927be9e9u32, 0xff33ccccu32, 0x04555151u32, 0x270b2c2cu32, 0x4f420d0du32, 0x59eeb7b7u32, 0xf3cc3f3fu32, 0x1caeb2b2u32, 0xea638989u32, 0x74e79393u32, 0x7fb1ceceu32, 0x6c1c7070u32, 0x0daba6a6u32, 0xedca2727u32, 0x28082020u32, 0x48eba3a3u32, 0xc1975656u32, 0x80820202u32, 0xa3dc7f7fu32, 0xc4965252u32, 0x12f9ebebu32, 0xa174d5d5u32, 0xb38d3e3eu32, 0xc33ffcfcu32, 0x3ea49a9au32, 0x5b461d1du32, 0x1b071c1cu32, 0x3ba59e9eu32, 0x0cfff3f3u32, 0x3ff0cfcfu32, 0xbf72cdcdu32, 0x4b175c5cu32, 0x52b8eaeau32, 0x8f810e0eu32, 0x3d586565u32, 0xcc3cf0f0u32, 0x7d196464u32, 0x7ee59b9bu32, 0x91871616u32, 0x734e3d3du32, 0x08aaa2a2u32, 0xc869a1a1u32, 0xc76aadadu32, 0x85830606u32, 0x7ab0cacau32, 0xb570c5c5u32, 0xf4659191u32, 0xb2d96b6bu32, 0xa7892e2eu32, 0x18fbe3e3u32, 0x47e8afafu32, 0x330f3c3cu32, 0x674a2d2du32, 0xb071c1c1u32, 0x0e575959u32, 0xe99f7676u32, 0xe135d4d4u32, 0x661e7878u32, 0xb4249090u32, 0x360e3838u32, 0x265f7979u32, 0xef628d8du32, 0x38596161u32, 0x95d24747u32, 0x2aa08a8au32, 0xb1259494u32, 0xaa228888u32, 0x8c7df1f1u32, 0xd73bececu32, 0x05010404u32, 0xa5218484u32, 0x9879e1e1u32, 0x9b851e1eu32, 0x84d75353u32, 0x00000000u32, 0x5e471919u32, 0x0b565d5du32, 0xe39d7e7eu32, 0x9fd04f4fu32, 0xbb279c9cu32, 0x1a534949u32, 0x7c4d3131u32, 0xee36d8d8u32, 0x0a020808u32, 0x7be49f9fu32, 0x20a28282u32, 0xd4c71313u32, 0xe8cb2323u32, 0xe69c7a7au32, 0x42e9ababu32, 0x43bdfefeu32, 0xa2882a2au32, 0x9ad14b4bu32, 0x40410101u32, 0xdbc41f1fu32, 0xd838e0e0u32, 0x61b7d6d6u32, 0x2fa18e8eu32, 0x2bf4dfdfu32, 0x3af1cbcbu32, 0xf6cd3b3bu32, 0x1dfae7e7u32, 0xe5608585u32, 0x41155454u32, 0x25a38686u32, 0x60e38383u32, 0x16acbabau32, 0x295c7575u32, 0x34a69292u32, 0xf7996e6eu32, 0xe434d0d0u32, 0x721a6868u32, 0x01545555u32, 0x19afb6b6u32, 0xdf914e4eu32, 0xfa32c8c8u32, 0xf030c0c0u32, 0x21f6d7d7u32, 0xbc8e3232u32, 0x75b3c6c6u32, 0x6fe08f8fu32, 0x691d7474u32, 0x2ef5dbdbu32, 0x6ae18b8bu32, 0x962eb8b8u32, 0x8a800a0au32, 0xfe679999u32, 0xe2c92b2bu32, 0xe0618181u32, 0xc0c30303u32, 0x8d29a4a4u32, 0xaf238c8cu32, 0x07a9aeaeu32, 0x390d3434u32, 0x1f524d4du32, 0x764f3939u32, 0xd36ebdbdu32, 0x81d65757u32, 0xb7d86f6fu32, 0xeb37dcdcu32, 0x51441515u32, 0xa6dd7b7bu32, 0x09fef7f7u32, 0xb68c3a3au32, 0x932fbcbcu32, 0x0f030c0cu32, 0x03fcffffu32, 0xc26ba9a9u32, 0xba73c9c9u32, 0xd96cb5b5u32, 0xdc6db1b1u32, 0x375a6d6du32, 0x15504545u32, 0xb98f3636u32, 0x771b6c6cu32, 0x13adbebeu32, 0xda904a4au32, 0x57b9eeeeu32, 0xa9de7777u32, 0x4cbef2f2u32, 0x837efdfdu32, 0x55114444u32, 0xbdda6767u32, 0x2c5d7171u32, 0x45400505u32, 0x631f7c7cu32, 0x50104040u32, 0x325b6969u32, 0xb8db6363u32, 0x220a2828u32, 0xc5c20707u32, 0xf531c4c4u32, 0xa88a2222u32, 0x31a79696u32, 0xf9ce3737u32, 0x977aededu32, 0x49bff6f6u32, 0x992db4b4u32, 0xa475d1d1u32, 0x90d34343u32, 0x5a124848u32, 0x58bae2e2u32, 0x71e69797u32, 0x64b6d2d2u32, 0x70b2c2c2u32, 0xad8b2626u32, 0xcd68a5a5u32, 0xcb955e5eu32, 0x624b2929u32, 0x3c0c3030u32, 0xce945a5au32, 0xab76ddddu32, 0x867ff9f9u32, 0xf1649595u32, 0x5dbbe6e6u32, 0x35f2c7c7u32, 0x2d092424u32, 0xd1c61717u32, 0xd66fb9b9u32, 0xdec51b1bu32, 0x94861212u32, 0x78186060u32, 0x30f3c3c3u32, 0x897cf5f5u32, 0x5cefb3b3u32, 0xd23ae8e8u32, 0xacdf7373u32, 0x794c3535u32, 0xa0208080u32, 0x9d78e5e5u32, 0x56edbbbbu32, 0x235e7d7du32, 0xc63ef8f8u32, 0x8bd45f5fu32, 0xe7c82f2fu32, 0xdd39e4e4u32, 0x68492121u32]
+const SM4_T0: Slice[U32] = [0x8ed55b5bu32, 0xd0924242u32, 0x4deaa7a7u32, 0x06fdfbfbu32, 0xfccf3333u32, 0x65e28787u32, 0xc93df4f4u32, 0x6bb5dedeu32, 0x4e165858u32, 0x6eb4dadau32, 0x44145050u32, 0xcac10b0bu32, 0x8828a0a0u32, 0x17f8efefu32, 0x9c2cb0b0u32, 0x11051414u32, 0x872bacacu32, 0xfb669d9du32, 0xf2986a6au32, 0xae77d9d9u32, 0x822aa8a8u32, 0x46bcfafau32, 0x14041010u32, 0xcfc00f0fu32, 0x02a8aaaau32, 0x54451111u32, 0x5f134c4cu32, 0xbe269898u32, 0x6d482525u32, 0x9e841a1au32, 0x1e061818u32, 0xfd9b6666u32, 0xec9e7272u32, 0x4a430909u32, 0x10514141u32, 0x24f7d3d3u32, 0xd5934646u32, 0x53ecbfbfu32, 0xf89a6262u32, 0x927be9e9u32, 0xff33ccccu32, 0x04555151u32, 0x270b2c2cu32, 0x4f420d0du32, 0x59eeb7b7u32, 0xf3cc3f3fu32, 0x1caeb2b2u32, 0xea638989u32, 0x74e79393u32, 0x7fb1ceceu32, 0x6c1c7070u32, 0x0daba6a6u32, 0xedca2727u32, 0x28082020u32, 0x48eba3a3u32, 0xc1975656u32, 0x80820202u32, 0xa3dc7f7fu32, 0xc4965252u32, 0x12f9ebebu32, 0xa174d5d5u32, 0xb38d3e3eu32, 0xc33ffcfcu32, 0x3ea49a9au32, 0x5b461d1du32, 0x1b071c1cu32, 0x3ba59e9eu32, 0x0cfff3f3u32, 0x3ff0cfcfu32, 0xbf72cdcdu32, 0x4b175c5cu32, 0x52b8eaeau32, 0x8f810e0eu32, 0x3d586565u32, 0xcc3cf0f0u32, 0x7d196464u32, 0x7ee59b9bu32, 0x91871616u32, 0x734e3d3du32, 0x08aaa2a2u32, 0xc869a1a1u32, 0xc76aadadu32, 0x85830606u32, 0x7ab0cacau32, 0xb570c5c5u32, 0xf4659191u32, 0xb2d96b6bu32, 0xa7892e2eu32, 0x18fbe3e3u32, 0x47e8afafu32, 0x330f3c3cu32, 0x674a2d2du32, 0xb071c1c1u32, 0x0e575959u32, 0xe99f7676u32, 0xe135d4d4u32, 0x661e7878u32, 0xb4249090u32, 0x360e3838u32, 0x265f7979u32, 0xef628d8du32, 0x38596161u32, 0x95d24747u32, 0x2aa08a8au32, 0xb1259494u32, 0xaa228888u32, 0x8c7df1f1u32, 0xd73bececu32, 0x05010404u32, 0xa5218484u32, 0x9879e1e1u32, 0x9b851e1eu32, 0x84d75353u32, 0x00000000u32, 0x5e471919u32, 0x0b565d5du32, 0xe39d7e7eu32, 0x9fd04f4fu32, 0xbb279c9cu32, 0x1a534949u32, 0x7c4d3131u32, 0xee36d8d8u32, 0x0a020808u32, 0x7be49f9fu32, 0x20a28282u32, 0xd4c71313u32, 0xe8cb2323u32, 0xe69c7a7au32, 0x42e9ababu32, 0x43bdfefeu32, 0xa2882a2au32, 0x9ad14b4bu32, 0x40410101u32, 0xdbc41f1fu32, 0xd838e0e0u32, 0x61b7d6d6u32, 0x2fa18e8eu32, 0x2bf4dfdfu32, 0x3af1cbcbu32, 0xf6cd3b3bu32, 0x1dfae7e7u32, 0xe5608585u32, 0x41155454u32, 0x25a38686u32, 0x60e38383u32, 0x16acbabau32, 0x295c7575u32, 0x34a69292u32, 0xf7996e6eu32, 0xe434d0d0u32, 0x721a6868u32, 0x01545555u32, 0x19afb6b6u32, 0xdf914e4eu32, 0xfa32c8c8u32, 0xf030c0c0u32, 0x21f6d7d7u32, 0xbc8e3232u32, 0x75b3c6c6u32, 0x6fe08f8fu32, 0x691d7474u32, 0x2ef5dbdbu32, 0x6ae18b8bu32, 0x962eb8b8u32, 0x8a800a0au32, 0xfe679999u32, 0xe2c92b2bu32, 0xe0618181u32, 0xc0c30303u32, 0x8d29a4a4u32, 0xaf238c8cu32, 0x07a9aeaeu32, 0x390d3434u32, 0x1f524d4du32, 0x764f3939u32, 0xd36ebdbdu32, 0x81d65757u32, 0xb7d86f6fu32, 0xeb37dcdcu32, 0x51441515u32, 0xa6dd7b7bu32, 0x09fef7f7u32, 0xb68c3a3au32, 0x932fbcbcu32, 0x0f030c0cu32, 0x03fcffffu32, 0xc26ba9a9u32, 0xba73c9c9u32, 0xd96cb5b5u32, 0xdc6db1b1u32, 0x375a6d6du32, 0x15504545u32, 0xb98f3636u32, 0x771b6c6cu32, 0x13adbebeu32, 0xda904a4au32, 0x57b9eeeeu32, 0xa9de7777u32, 0x4cbef2f2u32, 0x837efdfdu32, 0x55114444u32, 0xbdda6767u32, 0x2c5d7171u32, 0x45400505u32, 0x631f7c7cu32, 0x50104040u32, 0x325b6969u32, 0xb8db6363u32, 0x220a2828u32, 0xc5c20707u32, 0xf531c4c4u32, 0xa88a2222u32, 0x31a79696u32, 0xf9ce3737u32, 0x977aededu32, 0x49bff6f6u32, 0x992db4b4u32, 0xa475d1d1u32, 0x90d34343u32, 0x5a124848u32, 0x58bae2e2u32, 0x71e69797u32, 0x64b6d2d2u32, 0x70b2c2c2u32, 0xad8b2626u32, 0xcd68a5a5u32, 0xcb955e5eu32, 0x624b2929u32, 0x3c0c3030u32, 0xce945a5au32, 0xab76ddddu32, 0x867ff9f9u32, 0xf1649595u32, 0x5dbbe6e6u32, 0x35f2c7c7u32, 0x2d092424u32, 0xd1c61717u32, 0xd66fb9b9u32, 0xdec51b1bu32, 0x94861212u32, 0x78186060u32, 0x30f3c3c3u32, 0x897cf5f5u32, 0x5cefb3b3u32, 0xd23ae8e8u32, 0xacdf7373u32, 0x794c3535u32, 0xa0208080u32, 0x9d78e5e5u32, 0x56edbbbbu32, 0x235e7d7du32, 0xc63ef8f8u32, 0x8bd45f5fu32, 0xe7c82f2fu32, 0xdd39e4e4u32, 0x68492121u32]
 
 // NIST SP 800-38D / RFC 8998 SM4-GCM parameters
 const SM4_GCM_NONCE_SIZE: I64 = 12
@@ -109,11 +111,29 @@ fun Sm4LinearLPrime(b: U32) -> U32 {
 /// Combined SM4 round transformation `L(tau(x))` via the compact 256-entry `SM4_T0` table.
 @Inline
 fun Sm4TTable(x: U32) -> U32 {
-	let t0 = SM4_T0[(x >> 24 & 0xFFu32) as I64]
-	let t1 = SM4_T0[(x >> 16 & 0xFFu32) as I64]
-	let t2 = SM4_T0[(x >> 8 & 0xFFu32) as I64]
-	let t3 = SM4_T0[(x & 0xFFu32) as I64]
-	t0 ^ (t1 >> 8u32 | t1 << 24u32) ^ (t2 >> 16u32 | t2 << 16u32) ^ (t3 >> 24u32 | t3 << 8u32)
+	// SAFETY: `SM4_T0` is a static 256-entry .rodata slice; masking each byte index with `0xFFu32` guarantees `0 <= idx < 256`.
+	unsafe {
+		fixed (SM4_T0) {
+			let tp = SM4_T0.AsPtr()
+			let t0 = tp[(x >> 24 & 0xFFu32) as I64]
+			let t1 = tp[(x >> 16 & 0xFFu32) as I64]
+			let t2 = tp[(x >> 8 & 0xFFu32) as I64]
+			let t3 = tp[(x & 0xFFu32) as I64]
+			t0 ^ (t1 >> 8u32 | t1 << 24u32) ^ (t2 >> 16u32 | t2 << 16u32) ^ (t3 >> 24u32 | t3 << 8u32)
+		}
+	}
+}
+
+@Inline
+fun Sm4TTablePtr(tp: *U32, x: U32) -> U32 {
+	// SAFETY: Caller guarantees `tp` points to the 256-entry `SM4_T0` table; byte masks keep indices in `0..255`.
+	unsafe {
+		let t0 = tp[(x >> 24u32) as I64]
+		let t1 = tp[(x >> 16u32 & 0xFFu32) as I64]
+		let t2 = tp[(x >> 8u32 & 0xFFu32) as I64]
+		let t3 = tp[(x & 0xFFu32) as I64]
+		t0 ^ (t1 >> 8u32 | t1 << 24u32) ^ (t2 >> 16u32 | t2 << 16u32) ^ (t3 >> 24u32 | t3 << 8u32)
+	}
 }
 
 fun Sm4Ck(i: I64) -> U32 {
@@ -132,6 +152,52 @@ struct Sm4Words {
 }
 
 @Inline
+fun Sm4LoadWordsPtr(p: *U8) -> Sm4Words {
+	// SAFETY: Caller guarantees `p` points to at least 16 readable bytes.
+	unsafe {
+		Sm4Words{
+			w0: p[0] as U32 << 24u32 | p[1] as U32 << 16u32 | p[2] as U32 << 8u32 | p[3] as U32
+			w1: p[4] as U32 << 24u32 | p[5] as U32 << 16u32 | p[6] as U32 << 8u32 | p[7] as U32
+			w2: p[8] as U32 << 24u32 | p[9] as U32 << 16u32 | p[10] as U32 << 8u32 | p[11] as U32
+			w3: p[12] as U32 << 24u32 | p[13] as U32 << 16u32 | p[14] as U32 << 8u32 | p[15] as U32
+		}
+	}
+}
+
+@Inline
+fun Sm4StoreWordsPtr(w: Sm4Words, p: *U8) {
+	// SAFETY: Caller guarantees `p` points to at least 16 writable bytes.
+	unsafe {
+		p[0] = (w.w0 >> 24u32) as U8
+		p[1] = (w.w0 >> 16u32) as U8
+		p[2] = (w.w0 >> 8u32) as U8
+		p[3] = w.w0 as U8
+		p[4] = (w.w1 >> 24u32) as U8
+		p[5] = (w.w1 >> 16u32) as U8
+		p[6] = (w.w1 >> 8u32) as U8
+		p[7] = w.w1 as U8
+		p[8] = (w.w2 >> 24u32) as U8
+		p[9] = (w.w2 >> 16u32) as U8
+		p[10] = (w.w2 >> 8u32) as U8
+		p[11] = w.w2 as U8
+		p[12] = (w.w3 >> 24u32) as U8
+		p[13] = (w.w3 >> 16u32) as U8
+		p[14] = (w.w3 >> 8u32) as U8
+		p[15] = w.w3 as U8
+	}
+}
+
+@Inline
+fun Sm4XorBlockSimd(dst: *U8, src: *U8, ks: *U8) {
+	// SAFETY: Caller guarantees `dst`, `src`, and `ks` each point to at least 16 valid bytes.
+	unsafe {
+		let a = simd.U8x16.Load(src)
+		let b = simd.U8x16.Load(ks)
+		a.BitXor(b).Store(dst)
+	}
+}
+
+@Inline
 fun Sm4WriteWords(w: Sm4Words, dst: List[U8], dstOff: I64) {
 	PushBeU32ToAt(dst, dstOff, w.w0)
 	PushBeU32ToAt(dst, dstOff + 4, w.w1)
@@ -140,7 +206,7 @@ fun Sm4WriteWords(w: Sm4Words, dst: List[U8], dstOff: I64) {
 }
 
 fun Sm4WordsToBytes(w: Sm4Words) -> List[U8] {
-	let out: List[U8] = []
+	let out = List[U8].WithCapacity(16)
 	PushBeU32(out, w.w0)
 	PushBeU32(out, w.w1)
 	PushBeU32(out, w.w2)
@@ -156,6 +222,110 @@ fun PushBeU32ToAt(out: List[U8], off: I64, v: U32) {
 	out.Set(off + 3, (v & 0xFF as U32) as U8)
 }
 
+/// Evaluates SM4 rounds directly from a round-key pointer (zero 128-byte copy per block).
+@Inline
+fun Sm4CryptWordsPtr(rk: *U32, inp: Sm4Words) -> Sm4Words {
+	var x0 = inp.w0
+	var x1 = inp.w1
+	var x2 = inp.w2
+	var x3 = inp.w3
+	var i: I64 = 0
+	// SAFETY: `SM4_T0` is a static 256-entry .rodata slice pinned by `fixed`; caller guarantees `rk` points to 32 `U32` round keys.
+	unsafe {
+		fixed (SM4_T0) {
+			let tp = SM4_T0.AsPtr()
+			for i < 32 {
+				x0 ^= Sm4TTablePtr(tp, x1 ^ x2 ^ x3 ^ rk[i])
+				x1 ^= Sm4TTablePtr(tp, x2 ^ x3 ^ x0 ^ rk[i + 1])
+				x2 ^= Sm4TTablePtr(tp, x3 ^ x0 ^ x1 ^ rk[i + 2])
+				x3 ^= Sm4TTablePtr(tp, x0 ^ x1 ^ x2 ^ rk[i + 3])
+				i += 4
+			}
+		}
+	}
+	Sm4Words{
+		w0: x3
+		w1: x2
+		w2: x1
+		w3: x0
+	}
+}
+
+/// Evaluates 4 independent SM4 blocks interleaved to expose ILP across table lookups.
+@Inline
+fun Sm4Crypt4BlocksPtr(rk: *U32, b0: *Sm4Words, b1: *Sm4Words, b2: *Sm4Words, b3: *Sm4Words) {
+	// SAFETY: `SM4_T0` is a static 256-entry .rodata slice pinned by `fixed`; caller guarantees `rk` points to 32 `U32` round keys and `b0..b3` are valid.
+	unsafe {
+		fixed (SM4_T0) {
+			let tp = SM4_T0.AsPtr()
+			var a0 = b0.w0
+			var a1 = b0.w1
+			var a2 = b0.w2
+			var a3 = b0.w3
+			var c0 = b1.w0
+			var c1 = b1.w1
+			var c2 = b1.w2
+			var c3 = b1.w3
+			var d0 = b2.w0
+			var d1 = b2.w1
+			var d2 = b2.w2
+			var d3 = b2.w3
+			var e0 = b3.w0
+			var e1 = b3.w1
+			var e2 = b3.w2
+			var e3 = b3.w3
+			var i: I64 = 0
+			for i < 32 {
+				let k0 = rk[i]
+				a0 ^= Sm4TTablePtr(tp, a1 ^ a2 ^ a3 ^ k0)
+				c0 ^= Sm4TTablePtr(tp, c1 ^ c2 ^ c3 ^ k0)
+				d0 ^= Sm4TTablePtr(tp, d1 ^ d2 ^ d3 ^ k0)
+				e0 ^= Sm4TTablePtr(tp, e1 ^ e2 ^ e3 ^ k0)
+				let k1 = rk[i + 1]
+				a1 ^= Sm4TTablePtr(tp, a2 ^ a3 ^ a0 ^ k1)
+				c1 ^= Sm4TTablePtr(tp, c2 ^ c3 ^ c0 ^ k1)
+				d1 ^= Sm4TTablePtr(tp, d2 ^ d3 ^ d0 ^ k1)
+				e1 ^= Sm4TTablePtr(tp, e2 ^ e3 ^ e0 ^ k1)
+				let k2 = rk[i + 2]
+				a2 ^= Sm4TTablePtr(tp, a3 ^ a0 ^ a1 ^ k2)
+				c2 ^= Sm4TTablePtr(tp, c3 ^ c0 ^ c1 ^ k2)
+				d2 ^= Sm4TTablePtr(tp, d3 ^ d0 ^ d1 ^ k2)
+				e2 ^= Sm4TTablePtr(tp, e3 ^ e0 ^ e1 ^ k2)
+				let k3 = rk[i + 3]
+				a3 ^= Sm4TTablePtr(tp, a0 ^ a1 ^ a2 ^ k3)
+				c3 ^= Sm4TTablePtr(tp, c0 ^ c1 ^ c2 ^ k3)
+				d3 ^= Sm4TTablePtr(tp, d0 ^ d1 ^ d2 ^ k3)
+				e3 ^= Sm4TTablePtr(tp, e0 ^ e1 ^ e2 ^ k3)
+				i += 4
+			}
+			*b0 = Sm4Words{
+				w0: a3
+				w1: a2
+				w2: a1
+				w3: a0
+			}
+			*b1 = Sm4Words{
+				w0: c3
+				w1: c2
+				w2: c1
+				w3: c0
+			}
+			*b2 = Sm4Words{
+				w0: d3
+				w1: d2
+				w2: d1
+				w3: d0
+			}
+			*b3 = Sm4Words{
+				w0: e3
+				w1: e2
+				w2: e1
+				w3: e0
+			}
+		}
+	}
+}
+
 /// GM/T 0002-2012 SM4 128-bit block cipher with pre-expanded round keys.
 pub struct Sm4Cipher {
 	rk: Array[U32, 32]
@@ -164,8 +334,10 @@ pub struct Sm4Cipher {
 
 def Sm4Cipher {
 	/// Expands a 16-byte SM4 key into 32 encryption and decryption round keys.
-	pub fun New(key: List[U8]) -> Sm4Cipher ! String {
-		if key.Len() != 16 { return .Err("sm4: key must be 16 bytes") }
+	pub fun New(key: List[U8]) -> Sm4Cipher ! GmError {
+		if key.Len() != 16 {
+			return .Err(GmError.New(.InvalidKey, "sm4: key must be 16 bytes"))
+		}
 		var k0 = ReadBeU32(key, 0) ^ 0xA3B1BAC6 as U32
 		var k1 = ReadBeU32(key, 4) ^ 0x56AA3350 as U32
 		var k2 = ReadBeU32(key, 8) ^ 0x677D9197 as U32
@@ -190,123 +362,131 @@ def Sm4Cipher {
 	}
 
 	fun CryptWords(self, roundKeys: Array[U32, 32], inp: Sm4Words) -> Sm4Words {
-		var x0 = inp.w0
-		var x1 = inp.w1
-		var x2 = inp.w2
-		var x3 = inp.w3
-		var i: I64 = 0
-		for i < 32 {
-			x0 = x0 ^ Sm4TTable(x1 ^ x2 ^ x3 ^ roundKeys[i])
-			x1 = x1 ^ Sm4TTable(x2 ^ x3 ^ x0 ^ roundKeys[i + 1])
-			x2 = x2 ^ Sm4TTable(x3 ^ x0 ^ x1 ^ roundKeys[i + 2])
-			x3 = x3 ^ Sm4TTable(x0 ^ x1 ^ x2 ^ roundKeys[i + 3])
-			i += 4
-		}
-		Sm4Words{
-			w0: x3
-			w1: x2
-			w2: x1
-			w3: x0
+		var rk = roundKeys
+		// SAFETY: `rk` is a 32-element stack array valid for the duration of `Sm4CryptWordsPtr`.
+		unsafe {
+			Sm4CryptWordsPtr(rk.AsPtr(), inp)
 		}
 	}
 
 	fun EncryptBlockAt(self, src: List[U8], off: I64) -> List[U8] {
-		let w = self.CryptWords(self.rk, Sm4Words{
+		var rk = self.rk
+		// SAFETY: `rk` is a 32-element stack array valid for `Sm4CryptWordsPtr`.
+		let w = unsafe { Sm4CryptWordsPtr(rk.AsPtr(), Sm4Words{
 			w0: ReadBeU32(src, off)
 			w1: ReadBeU32(src, off + 4)
 			w2: ReadBeU32(src, off + 8)
 			w3: ReadBeU32(src, off + 12)
-		})
+		}) }
 		Sm4WordsToBytes(w)
 	}
 
 	fun DecryptBlockAt(self, src: List[U8], off: I64) -> List[U8] {
-		let w = self.CryptWords(self.drk, Sm4Words{
+		var drk = self.drk
+		// SAFETY: `drk` is a 32-element stack array valid for `Sm4CryptWordsPtr`.
+		let w = unsafe { Sm4CryptWordsPtr(drk.AsPtr(), Sm4Words{
 			w0: ReadBeU32(src, off)
 			w1: ReadBeU32(src, off + 4)
 			w2: ReadBeU32(src, off + 8)
 			w3: ReadBeU32(src, off + 12)
-		})
+		}) }
 		Sm4WordsToBytes(w)
 	}
 
 	/// Encrypts a single 16-byte block.
 
-	pub fun EncryptBlock(self, block: List[U8]) -> List[U8] ! String {
-		if block.Len() != 16 { return .Err("sm4: block must be 16 bytes") }
+	pub fun EncryptBlock(self, block: List[U8]) -> List[U8] ! GmError {
+		if block.Len() != 16 {
+			return .Err(GmError.New(.InvalidInput, "sm4: block must be 16 bytes"))
+		}
 		.Ok(self.EncryptBlockAt(block, 0))
 	}
 
 	/// Decrypts a single 16-byte block.
 
-	pub fun DecryptBlock(self, block: List[U8]) -> List[U8] ! String {
-		if block.Len() != 16 { return .Err("sm4: block must be 16 bytes") }
+	pub fun DecryptBlock(self, block: List[U8]) -> List[U8] ! GmError {
+		if block.Len() != 16 {
+			return .Err(GmError.New(.InvalidInput, "sm4: block must be 16 bytes"))
+		}
 		.Ok(self.DecryptBlockAt(block, 0))
 	}
 
 	/// Encrypts `src[srcOff..srcOff+16]` into `dst[dstOff..dstOff+16]` without intermediate allocation.
-	pub fun EncryptBlockInto(self, dst: List[U8], dstOff: I64, src: List[U8], srcOff: I64) -> Unit ! String {
+	pub fun EncryptBlockInto(self, dst: List[U8], dstOff: I64, src: List[U8], srcOff: I64) -> Unit ! GmError {
 		if srcOff < 0 || srcOff + 16 > src.Len() {
-			return .Err("sm4: source block out of bounds")
+			return .Err(GmError.New(.InvalidInput, "sm4: source block out of bounds"))
 		}
 		if dstOff < 0 || dstOff + 16 > dst.Len() {
-			return .Err("sm4: destination block out of bounds")
+			return .Err(GmError.New(.InvalidInput, "sm4: destination block out of bounds"))
 		}
-		let w = self.CryptWords(self.rk, Sm4Words{
+		var rk = self.rk
+		// SAFETY: `rk` is a 32-element stack array valid for `Sm4CryptWordsPtr`.
+		let w = unsafe { Sm4CryptWordsPtr(rk.AsPtr(), Sm4Words{
 			w0: ReadBeU32(src, srcOff)
 			w1: ReadBeU32(src, srcOff + 4)
 			w2: ReadBeU32(src, srcOff + 8)
 			w3: ReadBeU32(src, srcOff + 12)
-		})
+		}) }
 		Sm4WriteWords(w, dst, dstOff)
 		.Ok(.())
 	}
 
 	/// Decrypts `src[srcOff..srcOff+16]` into `dst[dstOff..dstOff+16]` without intermediate allocation.
-	pub fun DecryptBlockInto(self, dst: List[U8], dstOff: I64, src: List[U8], srcOff: I64) -> Unit ! String {
+	pub fun DecryptBlockInto(self, dst: List[U8], dstOff: I64, src: List[U8], srcOff: I64) -> Unit ! GmError {
 		if srcOff < 0 || srcOff + 16 > src.Len() {
-			return .Err("sm4: source block out of bounds")
+			return .Err(GmError.New(.InvalidInput, "sm4: source block out of bounds"))
 		}
 		if dstOff < 0 || dstOff + 16 > dst.Len() {
-			return .Err("sm4: destination block out of bounds")
+			return .Err(GmError.New(.InvalidInput, "sm4: destination block out of bounds"))
 		}
-		let w = self.CryptWords(self.drk, Sm4Words{
+		var drk = self.drk
+		// SAFETY: `drk` is a 32-element stack array valid for `Sm4CryptWordsPtr`.
+		let w = unsafe { Sm4CryptWordsPtr(drk.AsPtr(), Sm4Words{
 			w0: ReadBeU32(src, srcOff)
 			w1: ReadBeU32(src, srcOff + 4)
 			w2: ReadBeU32(src, srcOff + 8)
 			w3: ReadBeU32(src, srcOff + 12)
-		})
+		}) }
 		Sm4WriteWords(w, dst, dstOff)
 		.Ok(.())
 	}
 
 	/// Repeatedly encrypts a 16-byte block `rounds` times (useful for GM/T 0002 Monte Carlo vectors).
 
-	pub fun EncryptBlockRepeated(self, block: List[U8], rounds: I64) -> List[U8] ! String {
-		if block.Len() != 16 { return .Err("sm4: block must be 16 bytes") }
-		if rounds < 0 { return .Err("sm4: rounds must be non-negative") }
+	pub fun EncryptBlockRepeated(self, block: List[U8], rounds: I64) -> List[U8] ! GmError {
+		if block.Len() != 16 {
+			return .Err(GmError.New(.InvalidInput, "sm4: block must be 16 bytes"))
+		}
+		if rounds < 0 {
+			return .Err(GmError.New(.InvalidInput, "sm4: rounds must be non-negative"))
+		}
+		var rk = self.rk
 		var w = Sm4Words{
 			w0: ReadBeU32(block, 0)
 			w1: ReadBeU32(block, 4)
 			w2: ReadBeU32(block, 8)
 			w3: ReadBeU32(block, 12)
 		}
-		var r: I64 = 0
-		for r < rounds {
-			w = self.CryptWords(self.rk, w)
-			r += 1
+		// SAFETY: `rk` is a 32-element stack array valid for the entire loop.
+		unsafe {
+			let rkp = rk.AsPtr()
+			var r: I64 = 0
+			for r < rounds {
+				w = Sm4CryptWordsPtr(rkp, w)
+				r += 1
+			}
 		}
 		.Ok(Sm4WordsToBytes(w))
 	}
 }
 
 /// Applies PKCS#7 padding for a given `blockSize` (1..255).
-pub fun Pkcs7Pad(data: List[U8], blockSize: I64) -> List[U8] ! String {
+pub fun Pkcs7Pad(data: List[U8], blockSize: I64) -> List[U8] ! GmError {
 	if blockSize <= 0 || blockSize > 255 {
-		return .Err("pkcs7: invalid block size")
+		return .Err(GmError.New(.InvalidInput, "pkcs7: invalid block size"))
 	}
 	let padLen = blockSize - data.Len() % blockSize
-	let out: List[U8] = []
+	let out = List[U8].WithCapacity(data.Len() + padLen)
 	for b in data {
 		out.Push(b)
 	}
@@ -323,10 +503,14 @@ pub fun Pkcs7Pad(data: List[U8], blockSize: I64) -> List[U8] ! String {
 /// Validation scans the entire final block in constant time with respect to
 /// padding byte values (no data-dependent early exit on padding contents) and
 /// reports every failure with a single generic error to avoid padding oracles.
-pub fun Pkcs7Unpad(data: List[U8], blockSize: I64) -> List[U8] ! String {
-	if blockSize <= 0 || blockSize > 255 { return .Err("pkcs7: invalid padding") }
+pub fun Pkcs7Unpad(data: List[U8], blockSize: I64) -> List[U8] ! GmError {
+	if blockSize <= 0 || blockSize > 255 {
+		return .Err(GmError.New(.InvalidCiphertext, "pkcs7: invalid padding"))
+	}
 	let n = data.Len()
-	if n == 0 || n % blockSize != 0 { return .Err("pkcs7: invalid padding") }
+	if n == 0 || n % blockSize != 0 {
+		return .Err(GmError.New(.InvalidCiphertext, "pkcs7: invalid padding"))
+	}
 	let zero: U64 = 0 as U64
 	let padByte = data[n - 1] as U64
 	let blockU = blockSize as U64
@@ -343,169 +527,16 @@ pub fun Pkcs7Unpad(data: List[U8], blockSize: I64) -> List[U8] ! String {
 		bad = bad | diff & mask
 		i += 1
 	}
-	if bad != zero { return .Err("pkcs7: invalid padding") }
+	if bad != zero {
+		return .Err(GmError.New(.InvalidCiphertext, "pkcs7: invalid padding"))
+	}
 	let padLen = padByte as I64
-	let out: List[U8] = []
 	let outLen = n - padLen
+	let out = List[U8].WithCapacity(outLen)
 	i = 0
 	for i < outLen {
 		out.Push(data[i])
 		i += 1
-	}
-	.Ok(out)
-}
-
-/// Encrypts `plaintext` with SM4-ECB using PKCS#7 padding.
-pub fun Sm4EcbEncrypt(key: List[U8], plaintext: List[U8]) -> List[U8] ! String {
-	let cipher = try Sm4Cipher.New(key)
-	let n = plaintext.Len()
-	let rem = n % 16
-	let padLen = 16 - rem
-	let outLen = n + padLen
-	let out = ZeroBytes(outLen)
-	let fullEnd = n - rem
-	var off: I64 = 0
-	for off < fullEnd {
-		let w = cipher.CryptWords(cipher.rk, Sm4Words{
-			w0: ReadBeU32(plaintext, off)
-			w1: ReadBeU32(plaintext, off + 4)
-			w2: ReadBeU32(plaintext, off + 8)
-			w3: ReadBeU32(plaintext, off + 12)
-		})
-		Sm4WriteWords(w, out, off)
-		off += 16
-	}
-	var tail: Array[U8, 16] = Array.Zero()
-	var i: I64 = 0
-	for i < rem {
-		tail.Set(i, plaintext[fullEnd + i])
-		i += 1
-	}
-	for i < 16 {
-		tail.Set(i, padLen as U8)
-		i += 1
-	}
-	let tw = cipher.CryptWords(cipher.rk, Sm4Words{
-		w0: tail[0] as U32 << 24 | tail[1] as U32 << 16 | tail[2] as U32 << 8 | tail[3] as U32
-		w1: tail[4] as U32 << 24 | tail[5] as U32 << 16 | tail[6] as U32 << 8 | tail[7] as U32
-		w2: tail[8] as U32 << 24 | tail[9] as U32 << 16 | tail[10] as U32 << 8 | tail[11] as U32
-		w3: tail[12] as U32 << 24 | tail[13] as U32 << 16 | tail[14] as U32 << 8 | tail[15] as U32
-	})
-	Sm4WriteWords(tw, out, fullEnd)
-	.Ok(out)
-}
-
-/// Decrypts SM4-ECB ciphertext and strips PKCS#7 padding.
-pub fun Sm4EcbDecrypt(key: List[U8], ciphertext: List[U8]) -> List[U8] ! String {
-	let cipher = try Sm4Cipher.New(key)
-	if ciphertext.Len() == 0 || ciphertext.Len() % 16 != 0 {
-		return .Err("sm4-ecb: ciphertext length must be a positive multiple of 16")
-	}
-	let plainPadded = ZeroBytes(ciphertext.Len())
-	var off: I64 = 0
-	for off < ciphertext.Len() {
-		try cipher.DecryptBlockInto(plainPadded, off, ciphertext, off)
-		off += 16
-	}
-	Pkcs7Unpad(plainPadded, 16)
-}
-
-/// Encrypts `plaintext` with SM4-CBC using a 16-byte `iv` and PKCS#7 padding.
-pub fun Sm4CbcEncrypt(key: List[U8], iv: List[U8], plaintext: List[U8]) -> List[U8] ! String {
-	if iv.Len() != 16 { return .Err("sm4-cbc: iv must be 16 bytes") }
-	let cipher = try Sm4Cipher.New(key)
-	let padded = try Pkcs7Pad(plaintext, 16)
-	let out = ZeroBytes(padded.Len())
-	var prev = ZeroBytes(16)
-	var k: I64 = 0
-	for k < 16 {
-		prev.Set(k, iv[k])
-		k += 1
-	}
-	let xored = ZeroBytes(16)
-	var off: I64 = 0
-	for off < padded.Len() {
-		var i: I64 = 0
-		for i < 16 {
-			xored.Set(i, padded[off + i] ^ prev[i])
-			i += 1
-		}
-		try cipher.EncryptBlockInto(out, off, xored, 0)
-		k = 0
-		for k < 16 {
-			prev.Set(k, out[off + k])
-			k += 1
-		}
-		off += 16
-	}
-	.Ok(out)
-}
-
-/// Decrypts SM4-CBC ciphertext using a 16-byte `iv` and strips PKCS#7 padding.
-pub fun Sm4CbcDecrypt(key: List[U8], iv: List[U8], ciphertext: List[U8]) -> List[U8] ! String {
-	if iv.Len() != 16 { return .Err("sm4-cbc: iv must be 16 bytes") }
-	if ciphertext.Len() == 0 || ciphertext.Len() % 16 != 0 {
-		return .Err("sm4-cbc: ciphertext length must be a positive multiple of 16")
-	}
-	let cipher = try Sm4Cipher.New(key)
-	let plainPadded = ZeroBytes(ciphertext.Len())
-	var prev = ZeroBytes(16)
-	var k: I64 = 0
-	for k < 16 {
-		prev.Set(k, iv[k])
-		k += 1
-	}
-	let dec = ZeroBytes(16)
-	var off: I64 = 0
-	for off < ciphertext.Len() {
-		try cipher.DecryptBlockInto(dec, 0, ciphertext, off)
-		var i: I64 = 0
-		for i < 16 {
-			plainPadded.Set(off + i, dec[i] ^ prev[i])
-			i += 1
-		}
-		k = 0
-		for k < 16 {
-			prev.Set(k, ciphertext[off + k])
-			k += 1
-		}
-		off += 16
-	}
-	Pkcs7Unpad(plainPadded, 16)
-}
-
-fun IncrementBe128(ctr: List[U8]) {
-	var i: I64 = 15
-	for i >= 0 {
-		let next = ctr[i] as U32 + 1 as U32
-		ctr.Set(i, (next & 0xFF as U32) as U8)
-		if next <= 0xFF as U32 { return }
-		i -= 1
-	}
-}
-
-/// Encrypts or decrypts `data` with SM4-CTR using a 16-byte initial counter `iv`.
-pub fun Sm4CtrCrypt(key: List[U8], iv: List[U8], data: List[U8]) -> List[U8] ! String {
-	if iv.Len() != 16 { return .Err("sm4-ctr: iv must be 16 bytes") }
-	let cipher = try Sm4Cipher.New(key)
-	let ctr = ZeroBytes(16)
-	var k: I64 = 0
-	for k < 16 {
-		ctr.Set(k, iv[k])
-		k += 1
-	}
-	let out = ZeroBytes(data.Len())
-	let ks = ZeroBytes(16)
-	var off: I64 = 0
-	for off < data.Len() {
-		try cipher.EncryptBlockInto(ks, 0, ctr, 0)
-		IncrementBe128(ctr)
-		var i: I64 = 0
-		for i < 16 && off + i < data.Len() {
-			out.Set(off + i, data[off + i] ^ ks[i])
-			i += 1
-		}
-		off += 16
 	}
 	.Ok(out)
 }

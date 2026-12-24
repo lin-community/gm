@@ -33,20 +33,20 @@ pub enum Sm2CipherMode {
 
 def Sm2PublicKey {
 	/// Decodes an uncompressed (`04||x||y`, 65 bytes) or compressed (`02/03||x`, 33 bytes) SM2 public key.
-	pub fun FromBytes(bytes: List[U8]) -> Sm2PublicKey ! String {
+	pub fun FromBytes(bytes: List[U8]) -> Sm2PublicKey ! GmError {
 		let n = bytes.Len()
 		if n == 65 && bytes[0] == 0x04 as U8 {
 			let x = U256FromBeBytesAt(bytes, 1)
 			let y = U256FromBeBytesAt(bytes, 33)
 			if !Sm2IsOnCurve(x, y) {
-				return .Err("sm2: public key point is not on sm2p256v1")
+				return .Err(GmError.New(.InvalidKey, "sm2: public key point is not on sm2p256v1"))
 			}
 			return .Ok(Sm2PublicKey{ x: x; y: y })
 		}
 		if n == 33 && (bytes[0] == 0x02 as U8 || bytes[0] == 0x03 as U8) {
 			let x = U256FromBeBytesAt(bytes, 1)
 			if x.Cmp(Sm2CurveP()) >= 0 {
-				return .Err("sm2: compressed point x-coordinate out of range")
+				return .Err(GmError.New(.InvalidKey, "sm2: compressed point x-coordinate out of range"))
 			}
 			let x3 = FpMul(FpSqr(x), x)
 			let rhs = FpAdd(FpAdd(x3, FpMul(Sm2CurveA(), x)), Sm2CurveB())
@@ -56,11 +56,11 @@ def Sm2PublicKey {
 				y = FpNeg(y)
 			}
 			if !Sm2IsOnCurve(x, y) {
-				return .Err("sm2: decompressed point is not on sm2p256v1")
+				return .Err(GmError.New(.InvalidKey, "sm2: decompressed point is not on sm2p256v1"))
 			}
 			return .Ok(Sm2PublicKey{ x: x; y: y })
 		}
-		.Err("sm2: invalid public key encoding")
+		.Err(GmError.New(.InvalidKey, "sm2: invalid public key encoding"))
 	}
 
 	/// Encodes this public key in 65-byte uncompressed SEC1 format (`04 || x || y`).
@@ -101,23 +101,23 @@ def Sm2PublicKey {
 
 	/// Encrypts `plaintext` with an explicit ephemeral nonce `kBytes` (for KAT testing).
 
-	pub fun EncryptWithK(self, plaintext: List[U8], kBytes: List[U8], mode: Sm2CipherMode) -> List[U8] ! String {
+	pub fun EncryptWithK(self, plaintext: List[U8], kBytes: List[U8], mode: Sm2CipherMode) -> List[U8] ! GmError {
 		Sm2EncryptWithK(self, plaintext, kBytes, mode)
 	}
 
 	/// Encrypts `plaintext` using OS CSPRNG ephemeral randomness.
 
-	pub fun Encrypt(self, plaintext: List[U8], mode: Sm2CipherMode) -> List[U8] ! String {
+	pub fun Encrypt(self, plaintext: List[U8], mode: Sm2CipherMode) -> List[U8] ! GmError {
 		Sm2Encrypt(self, plaintext, mode)
 	}
 }
 
-fun Sm2RandomScalar(upperExclusive: U256) -> U256 ! String {
+fun Sm2RandomScalar(upperExclusive: U256) -> U256 ! GmError {
 	var attempts: I64 = 0
 	for attempts < 64 {
 		let raw = match rand.RandomBytes(32) {
 			.Ok(bs) => bs
-			.Err(_) => return .Err("sm2: OS CSPRNG failed")
+			.Err(_) => return .Err(GmError.New(.Internal, "sm2: OS CSPRNG failed"))
 		}
 		let parsed = U256.FromBeBytes(raw)
 		ZeroizeSensitiveBytes(raw)
@@ -126,43 +126,47 @@ fun Sm2RandomScalar(upperExclusive: U256) -> U256 ! String {
 		k.Zeroize()
 		attempts += 1
 	}
-	.Err("sm2: failed to sample scalar in range")
+	.Err(GmError.New(.Internal, "sm2: failed to sample scalar in range"))
 }
 
 def Sm2PrivateKey {
 	/// Constructs a private key from a 32-byte big-endian scalar `d` (`1 <= d <= n - 2`).
-	pub fun FromBytes(bytes: List[U8]) -> Sm2PrivateKey ! String {
+	pub fun FromBytes(bytes: List[U8]) -> Sm2PrivateKey ! GmError {
 		let d = try U256.FromBeBytes(bytes)
 		let nMinus1 = U256SubRaw(Sm2CurveN(), U256.One()).val
 		if d.IsZero() || d.Cmp(nMinus1) >= 0 {
-			return .Err("sm2: private key scalar must satisfy 1 <= d <= n - 2")
+			return .Err(GmError.New(.InvalidKey, "sm2: private key scalar must satisfy 1 <= d <= n - 2"))
 		}
 		let pt = ScalarBaseMultAffine(d)
-		if pt.infinity { return .Err("sm2: derived public key is at infinity") }
+		if pt.infinity {
+			return .Err(GmError.New(.InvalidKey, "sm2: derived public key is at infinity"))
+		}
 		.Ok(Sm2PrivateKey{ d: d; pubKey: Sm2PublicKey{ x: pt.x; y: pt.y } })
 	}
 
 	/// Constructs a private key from a 32-byte scalar `d` and a pre-stored public key, avoiding
 	/// recomputing `[d]G`. Validates the scalar range and that `pubKey` lies on `sm2p256v1`.
-	pub fun FromBytesWithPublicKey(bytes: List[U8], pubKey: Sm2PublicKey) -> Sm2PrivateKey ! String {
+	pub fun FromBytesWithPublicKey(bytes: List[U8], pubKey: Sm2PublicKey) -> Sm2PrivateKey ! GmError {
 		let d = try U256.FromBeBytes(bytes)
 		let nMinus1 = U256SubRaw(Sm2CurveN(), U256.One()).val
 		if d.IsZero() || d.Cmp(nMinus1) >= 0 {
-			return .Err("sm2: private key scalar must satisfy 1 <= d <= n - 2")
+			return .Err(GmError.New(.InvalidKey, "sm2: private key scalar must satisfy 1 <= d <= n - 2"))
 		}
 		if !pubKey.IsValid() {
-			return .Err("sm2: supplied public key is not on sm2p256v1")
+			return .Err(GmError.New(.InvalidKey, "sm2: supplied public key is not on sm2p256v1"))
 		}
 		.Ok(Sm2PrivateKey{ d: d; pubKey: pubKey })
 	}
 
 	/// Generates a fresh SM2 key pair using the OS cryptographic RNG (`std.rand`).
 
-	pub fun GenerateKey() -> Sm2PrivateKey ! String {
+	pub fun GenerateKey() -> Sm2PrivateKey ! GmError {
 		let nMinus1 = U256SubRaw(Sm2CurveN(), U256.One()).val
 		let d = try Sm2RandomScalar(nMinus1)
 		let pt = ScalarBaseMultAffine(d)
-		if pt.infinity { return .Err("sm2: generated public key is at infinity") }
+		if pt.infinity {
+			return .Err(GmError.New(.Internal, "sm2: generated public key is at infinity"))
+		}
 		.Ok(Sm2PrivateKey{ d: d; pubKey: Sm2PublicKey{ x: pt.x; y: pt.y } })
 	}
 
@@ -188,19 +192,19 @@ def Sm2PrivateKey {
 
 	/// Signs `msg` with `userId` and an explicit 32-byte ephemeral scalar `kBytes` (for KAT testing).
 
-	pub fun SignWithK(self, userId: List[U8], msg: List[U8], kBytes: List[U8]) -> Sm2Signature ! String {
+	pub fun SignWithK(self, userId: List[U8], msg: List[U8], kBytes: List[U8]) -> Sm2Signature ! GmError {
 		Sm2SignWithK(self, userId, msg, kBytes)
 	}
 
 	/// Signs `msg` with `userId` using OS CSPRNG ephemeral randomness.
 
-	pub fun Sign(self, userId: List[U8], msg: List[U8]) -> Sm2Signature ! String {
+	pub fun Sign(self, userId: List[U8], msg: List[U8]) -> Sm2Signature ! GmError {
 		Sm2Sign(self, userId, msg)
 	}
 
 	/// Decrypts an SM2 ciphertext produced under `mode`.
 
-	pub fun Decrypt(self, ciphertext: List[U8], mode: Sm2CipherMode) -> List[U8] ! String {
+	pub fun Decrypt(self, ciphertext: List[U8], mode: Sm2CipherMode) -> List[U8] ! GmError {
 		Sm2Decrypt(self, ciphertext, mode)
 	}
 }
@@ -232,24 +236,30 @@ struct DerIntResult {
 	nextOff: I64
 }
 
-fun DecodeDerInt(der: List[U8], off: I64) -> DerIntResult ! String {
-	if off + 2 > der.Len() { return .Err("sm2-der: truncated integer header") }
-	if der[off] != 0x02 as U8 { return .Err("sm2-der: expected INTEGER tag 0x02") }
+fun DecodeDerInt(der: List[U8], off: I64) -> DerIntResult ! GmError {
+	if off + 2 > der.Len() {
+		return .Err(GmError.New(.InvalidSignature, "sm2-der: truncated integer header"))
+	}
+	if der[off] != 0x02 as U8 {
+		return .Err(GmError.New(.InvalidSignature, "sm2-der: expected INTEGER tag 0x02"))
+	}
 	let lenByte = der[off + 1] as I64
 	if lenByte <= 0 || lenByte > 33 {
-		return .Err("sm2-der: invalid integer length")
+		return .Err(GmError.New(.InvalidSignature, "sm2-der: invalid integer length"))
 	}
 	let start = off + 2
 	let end = start + lenByte
-	if end > der.Len() { return .Err("sm2-der: truncated integer bytes") }
+	if end > der.Len() {
+		return .Err(GmError.New(.InvalidSignature, "sm2-der: truncated integer bytes"))
+	}
 
 	// Reject negative integers (MSB set)
 	if der[start] & 0x80 as U8 != 0 as U8 {
-		return .Err("sm2-der: negative integer not allowed")
+		return .Err(GmError.New(.InvalidSignature, "sm2-der: negative integer not allowed"))
 	}
 	// Reject non-minimal leading zero padding
 	if lenByte > 1 && der[start] == 0 as U8 && der[start + 1] & 0x80 as U8 == 0 as U8 {
-		return .Err("sm2-der: non-minimal integer encoding")
+		return .Err(GmError.New(.InvalidSignature, "sm2-der: non-minimal integer encoding"))
 	}
 
 	var dataStart = start
@@ -258,7 +268,9 @@ fun DecodeDerInt(der: List[U8], off: I64) -> DerIntResult ! String {
 		dataStart += 1
 		dataLen -= 1
 	}
-	if dataLen > 32 { return .Err("sm2-der: integer exceeds 256 bits") }
+	if dataLen > 32 {
+		return .Err(GmError.New(.InvalidSignature, "sm2-der: integer exceeds 256 bits"))
+	}
 
 	let padded: List[U8] = []
 	var pad = 32 - dataLen
@@ -299,13 +311,15 @@ def Sm2Signature {
 	}
 
 	/// Decodes 64 raw big-endian bytes (`r || s`) into an `Sm2Signature`.
-	pub fun FromRawBytes(bytes: List[U8]) -> Sm2Signature ! String {
-		if bytes.Len() != 64 { return .Err("sm2: raw signature must be 64 bytes") }
+	pub fun FromRawBytes(bytes: List[U8]) -> Sm2Signature ! GmError {
+		if bytes.Len() != 64 {
+			return .Err(GmError.New(.InvalidSignature, "sm2: raw signature must be 64 bytes"))
+		}
 		let r = U256FromBeBytesAt(bytes, 0)
 		let s = U256FromBeBytesAt(bytes, 32)
 		let n = Sm2CurveN()
 		if r.IsZero() || r.Cmp(n) >= 0 || s.IsZero() || s.Cmp(n) >= 0 {
-			return .Err("sm2: signature component out of range [1, n-1]")
+			return .Err(GmError.New(.InvalidSignature, "sm2: signature component out of range [1, n-1]"))
 		}
 		.Ok(Sm2Signature{ r: r; s: s })
 	}
@@ -328,21 +342,25 @@ def Sm2Signature {
 
 	/// Strictly decodes an ASN.1 DER `SEQUENCE { INTEGER r, INTEGER s }` signature.
 
-	pub fun FromDerBytes(der: List[U8]) -> Sm2Signature ! String {
-		if der.Len() < 8 { return .Err("sm2-der: signature too short") }
-		if der[0] != 0x30 as U8 { return .Err("sm2-der: expected SEQUENCE tag 0x30") }
+	pub fun FromDerBytes(der: List[U8]) -> Sm2Signature ! GmError {
+		if der.Len() < 8 {
+			return .Err(GmError.New(.InvalidSignature, "sm2-der: signature too short"))
+		}
+		if der[0] != 0x30 as U8 {
+			return .Err(GmError.New(.InvalidSignature, "sm2-der: expected SEQUENCE tag 0x30"))
+		}
 		let seqLen = der[1] as I64
 		if seqLen & 0x80 != 0 || 2 + seqLen != der.Len() {
-			return .Err("sm2-der: invalid SEQUENCE length")
+			return .Err(GmError.New(.InvalidSignature, "sm2-der: invalid SEQUENCE length"))
 		}
 		let rRes = try DecodeDerInt(der, 2)
 		let sRes = try DecodeDerInt(der, rRes.nextOff)
 		if sRes.nextOff != der.Len() {
-			return .Err("sm2-der: trailing bytes in signature")
+			return .Err(GmError.New(.InvalidSignature, "sm2-der: trailing bytes in signature"))
 		}
 		let n = Sm2CurveN()
 		if rRes.val.IsZero() || rRes.val.Cmp(n) >= 0 || sRes.val.IsZero() || sRes.val.Cmp(n) >= 0 {
-			return .Err("sm2-der: signature component out of range [1, n-1]")
+			return .Err(GmError.New(.InvalidSignature, "sm2-der: signature component out of range [1, n-1]"))
 		}
 		.Ok(Sm2Signature{ r: rRes.val; s: sRes.val })
 	}

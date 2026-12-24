@@ -46,14 +46,18 @@ fun HexDigitValue(b: U8) -> I64 {
 }
 
 /// Decodes an even-length hexadecimal string (upper or lower case) into raw bytes.
-pub fun HexToBytes(hex: String) -> List[U8] ! String {
-	if hex.Len() % 2 != 0 { return .Err("gm: odd-length hex string") }
-	let out: List[U8] = []
+pub fun HexToBytes(hex: String) -> List[U8] ! GmError {
+	if hex.Len() % 2 != 0 {
+		return .Err(GmError.New(.InvalidInput, "gm: odd-length hex string"))
+	}
+	let out = List[U8].WithCapacity(hex.Len() / 2)
 	var i: I64 = 0
 	for i < hex.Len() {
 		let hi = HexDigitValue(hex.ByteAt(i))
 		let lo = HexDigitValue(hex.ByteAt(i + 1))
-		if hi < 0 || lo < 0 { return .Err("gm: invalid hex character") }
+		if hi < 0 || lo < 0 {
+			return .Err(GmError.New(.InvalidInput, "gm: invalid hex character"))
+		}
 		out.Push((hi << 4 | lo) as U8)
 		i += 2
 	}
@@ -66,7 +70,7 @@ pub fun ConstantTimeEqual(a: List[U8], b: List[U8]) -> Bool {
 }
 
 fun ZeroBytes(n: I64) -> List[U8] {
-	let out: List[U8] = []
+	let out = List[U8].WithCapacity(n)
 	var i: I64 = 0
 	for i < n {
 		out.Push(0 as U8)
@@ -76,7 +80,7 @@ fun ZeroBytes(n: I64) -> List[U8] {
 }
 
 fun SliceBytes(src: List[U8], start: I64, end: I64) -> List[U8] {
-	let out: List[U8] = []
+	let out = List[U8].WithCapacity(end - start)
 	var i = start
 	for i < end {
 		out.Push(src[i])
@@ -436,14 +440,20 @@ pub fun VerifyHmacSm3(key: List[U8], msg: List[U8], expectedTag: List[U8]) -> Bo
 }
 
 /// Derives `dkLen` bytes via RFC 8018 PBKDF2-HMAC-SM3.
-pub fun Pbkdf2Sm3(password: List[U8], salt: List[U8], iterations: I64, dkLen: I64) -> List[U8] ! String {
-	if iterations <= 0 { return .Err("pbkdf2-sm3: iterations must be positive") }
-	if dkLen < 0 { return .Err("pbkdf2-sm3: dkLen must be non-negative") }
-	let out: List[U8] = []
+pub fun Pbkdf2Sm3(password: List[U8], salt: List[U8], iterations: I64, dkLen: I64) -> List[U8] ! GmError {
+	if iterations <= 0 {
+		return .Err(GmError.New(.InvalidInput, "pbkdf2-sm3: iterations must be positive"))
+	}
+	if dkLen < 0 {
+		return .Err(GmError.New(.InvalidInput, "pbkdf2-sm3: dkLen must be non-negative"))
+	}
+	let out = List[U8].WithCapacity(dkLen)
 	if dkLen == 0 { return .Ok(out) }
 
 	let blockCount = (dkLen + 31) / 32
-	if blockCount > 0x7FFFFFFF { return .Err("pbkdf2-sm3: derived key too long") }
+	if blockCount > 0x7FFFFFFF {
+		return .Err(GmError.New(.InvalidInput, "pbkdf2-sm3: derived key too long"))
+	}
 
 	let keyCtx = HmacSm3KeyNew(password)
 	var blockIdx: I64 = 1
@@ -496,13 +506,17 @@ pub fun HkdfExtractSm3(salt: List[U8], ikm: List[U8]) -> List[U8] {
 }
 
 /// RFC 5869 HKDF-Expand using HMAC-SM3 (`prk.Len() >= 32`, `0 <= length <= 8160`).
-pub fun HkdfExpandSm3(prk: List[U8], info: List[U8], length: I64) -> List[U8] ! String {
+pub fun HkdfExpandSm3(prk: List[U8], info: List[U8], length: I64) -> List[U8] ! GmError {
 	if prk.Len() < 32 {
-		return .Err("hkdf-sm3: pseudorandom key shorter than 32 bytes")
+		return .Err(GmError.New(.InvalidKey, "hkdf-sm3: pseudorandom key shorter than 32 bytes"))
 	}
-	if length < 0 { return .Err("hkdf-sm3: negative output length") }
-	if length > 255 * 32 { return .Err("hkdf-sm3: output length exceeds 255 * 32") }
-	let okm: List[U8] = []
+	if length < 0 {
+		return .Err(GmError.New(.InvalidInput, "hkdf-sm3: negative output length"))
+	}
+	if length > 255 * 32 {
+		return .Err(GmError.New(.InvalidInput, "hkdf-sm3: output length exceeds 255 * 32"))
+	}
+	let okm = List[U8].WithCapacity(length)
 	if length == 0 { return .Ok(okm) }
 
 	let n = (length + 31) / 32
@@ -529,7 +543,7 @@ pub fun HkdfExpandSm3(prk: List[U8], info: List[U8], length: I64) -> List[U8] ! 
 }
 
 /// Derives `length` bytes of output keying material via RFC 5869 HKDF-SM3.
-pub fun HkdfSm3(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -> List[U8] ! String {
+pub fun HkdfSm3(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -> List[U8] ! GmError {
 	let prk = HkdfExtractSm3(salt, ikm)
 	HkdfExpandSm3(prk, info, length)
 }
