@@ -1,6 +1,3 @@
-import std.crypto
-import std.rand
-
 pub fun ComputeZA(userId: List[U8], pubKey: Sm2PublicKey) -> List[U8] ! GmError {
 	if !pubKey.IsValid() {
 		return .Err(GmError.New(.InvalidKey, "sm2: invalid public key"))
@@ -11,7 +8,7 @@ pub fun ComputeZA(userId: List[U8], pubKey: Sm2PublicKey) -> List[U8] ! GmError 
 	}
 
 	var h = Sm3Hasher.New()
-	let entl: List[U8] = [(bitLen >> 8 & 0xFF) as U8, (bitLen & 0xFF) as U8]
+	let entl: List[U8] = [((bitLen >> 8) & 0xFF) as U8, (bitLen & 0xFF) as U8]
 	h.Write(entl)
 	h.Write(userId)
 	h.Write(Sm2CurveA().ToBeBytes())
@@ -69,7 +66,12 @@ fun Sm2SignCore(privKey: Sm2PrivateKey, e: U256, var k: U256) -> Sm2Signature ! 
 }
 
 /// Deterministically signs `msg` with `userId` and explicit 32-byte nonce `kBytes` (GM/T 0003.2).
-pub fun Sm2SignWithK(privKey: Sm2PrivateKey, userId: List[U8], msg: List[U8], kBytes: List[U8]) -> Sm2Signature ! GmError {
+pub fun Sm2SignWithK(
+	privKey: Sm2PrivateKey,
+	userId: List[U8],
+	msg: List[U8],
+	kBytes: List[U8],
+) -> Sm2Signature ! GmError {
 	let e = try Sm2DigestMessage(userId, privKey.pubKey, msg)
 	var k = try U256.FromBeBytes(kBytes)
 	Sm2SignCore(privKey, e, var k)
@@ -92,10 +94,16 @@ pub fun Sm2Sign(privKey: Sm2PrivateKey, userId: List[U8], msg: List[U8]) -> Sm2S
 
 /// Verifies an SM2 signature over `msg` with `userId` (GM/T 0003.2).
 pub fun Sm2Verify(pubKey: Sm2PublicKey, userId: List[U8], msg: List[U8], sig: Sm2Signature) -> Bool {
-	if !pubKey.IsValid() { return false }
+	if !pubKey.IsValid() {
+		return false
+	}
 	let n = Sm2CurveN()
-	if sig.r.IsZero() || sig.r.Cmp(n) >= 0 { return false }
-	if sig.s.IsZero() || sig.s.Cmp(n) >= 0 { return false }
+	if sig.r.IsZero() || sig.r.Cmp(n) >= 0 {
+		return false
+	}
+	if sig.s.IsZero() || sig.s.Cmp(n) >= 0 {
+		return false
+	}
 
 	let e = match Sm2DigestMessage(userId, pubKey, msg) {
 		.Ok(v) => v
@@ -103,7 +111,9 @@ pub fun Sm2Verify(pubKey: Sm2PublicKey, userId: List[U8], msg: List[U8], sig: Sm
 	}
 
 	let t = FnAdd(sig.r, sig.s)
-	if t.IsZero() { return false }
+	if t.IsZero() {
+		return false
+	}
 
 	// Interleaved Shamir double-scalar multiplication: acc = [s]G + [t]P (saves 256 point doublings)
 	let gJac = JacFromAffine(Sm2CurveGx(), Sm2CurveGy())
@@ -125,7 +135,9 @@ pub fun Sm2Verify(pubKey: Sm2PublicKey, userId: List[U8], msg: List[U8], sig: Sm
 		bit -= 1
 	}
 	let sum = JacToAffine(acc)
-	if sum.infinity { return false }
+	if sum.infinity {
+		return false
+	}
 
 	let rCheck = FnAdd(e, sum.x)
 	rCheck.Eq(sig.r)
@@ -136,7 +148,9 @@ pub fun Sm2Verify(pubKey: Sm2PublicKey, userId: List[U8], msg: List[U8], sig: Sm
 /// GM/T 0003.4 SM3-based Key Derivation Function (`KDF(Z, klen)`).
 pub fun Sm2Kdf(z: List[U8], klen: I64) -> List[U8] {
 	let out: List[U8] = []
-	if klen <= 0 { return out }
+	if klen <= 0 {
+		return out
+	}
 	var base = Sm3Hasher.New()
 	base.Write(z)
 	var ct: U32 = 1 as U32
@@ -258,7 +272,12 @@ fun Sm2EncryptCore(pubKey: Sm2PublicKey, plaintext: List[U8], var k: U256, mode:
 }
 
 /// Deterministically encrypts `plaintext` with an explicit 32-byte nonce `kBytes` (GM/T 0003.4).
-pub fun Sm2EncryptWithK(pubKey: Sm2PublicKey, plaintext: List[U8], kBytes: List[U8], mode: Sm2CipherMode) -> List[U8] ! GmError {
+pub fun Sm2EncryptWithK(
+	pubKey: Sm2PublicKey,
+	plaintext: List[U8],
+	kBytes: List[U8],
+	mode: Sm2CipherMode,
+) -> List[U8] ! GmError {
 	var k = try U256.FromBeBytes(kBytes)
 	Sm2EncryptCore(pubKey, plaintext, var k, mode)
 }

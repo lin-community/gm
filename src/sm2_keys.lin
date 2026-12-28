@@ -1,4 +1,3 @@
-import std.crypto
 import std.rand
 
 pub fun Sm2DefaultUserId() -> List[U8] {
@@ -79,7 +78,11 @@ def Sm2PublicKey {
 	/// Encodes this public key in 33-byte compressed SEC1 format (`02/03 || x`).
 
 	pub fun ToCompressedBytes(self) -> List[U8] {
-		let prefix = if self.y.IsOdd() { 0x03 as U8 } else { 0x02 as U8 }
+		let prefix = if self.y.IsOdd() {
+			0x03 as U8
+		} else {
+			0x02 as U8
+		}
 		let out: List[U8] = [prefix]
 		for b in self.x.ToBeBytes() {
 			out.Push(b)
@@ -115,14 +118,16 @@ def Sm2PublicKey {
 fun Sm2RandomScalar(upperExclusive: U256) -> U256 ! GmError {
 	var attempts: I64 = 0
 	for attempts < 64 {
-		let raw = match rand.RandomBytes(32) {
+		let raw = match rand.Bytes(32) {
 			.Ok(bs) => bs
 			.Err(_) => return .Err(GmError.New(.Internal, "sm2: OS CSPRNG failed"))
 		}
 		let parsed = U256.FromBeBytes(raw)
 		ZeroizeSensitiveBytes(raw)
 		var k = try parsed
-		if !k.IsZero() && k.Cmp(upperExclusive) < 0 { return .Ok(k) }
+		if !k.IsZero() && k.Cmp(upperExclusive) < 0 {
+			return .Ok(k)
+		}
 		k.Zeroize()
 		attempts += 1
 	}
@@ -217,7 +222,7 @@ fun EncodeDerInt(u: U256) -> List[U8] {
 	for start < 31 && raw[start] == 0 as U8 {
 		start += 1
 	}
-	let needZero = raw[start] & 0x80 as U8 != 0 as U8
+	let needZero = (raw[start] & (0x80 as U8)) != 0 as U8
 	let contentLen = 32 - start + (if needZero { 1 } else { 0 })
 	let out: List[U8] = [0x02 as U8, contentLen as U8]
 	if needZero {
@@ -254,11 +259,11 @@ fun DecodeDerInt(der: List[U8], off: I64) -> DerIntResult ! GmError {
 	}
 
 	// Reject negative integers (MSB set)
-	if der[start] & 0x80 as U8 != 0 as U8 {
+	if (der[start] & (0x80 as U8)) != 0 as U8 {
 		return .Err(GmError.New(.InvalidSignature, "sm2-der: negative integer not allowed"))
 	}
 	// Reject non-minimal leading zero padding
-	if lenByte > 1 && der[start] == 0 as U8 && der[start + 1] & 0x80 as U8 == 0 as U8 {
+	if lenByte > 1 && der[start] == 0 as U8 && (der[start + 1] & (0x80 as U8)) == 0 as U8 {
 		return .Err(GmError.New(.InvalidSignature, "sm2-der: non-minimal integer encoding"))
 	}
 
@@ -350,7 +355,7 @@ def Sm2Signature {
 			return .Err(GmError.New(.InvalidSignature, "sm2-der: expected SEQUENCE tag 0x30"))
 		}
 		let seqLen = der[1] as I64
-		if seqLen & 0x80 != 0 || 2 + seqLen != der.Len() {
+		if (seqLen & 0x80) != 0 || 2 + seqLen != der.Len() {
 			return .Err(GmError.New(.InvalidSignature, "sm2-der: invalid SEQUENCE length"))
 		}
 		let rRes = try DecodeDerInt(der, 2)

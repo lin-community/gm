@@ -8,7 +8,51 @@ const SM4_SBOX: String = "֐\xE9\xFE\xCC\xE1=\xB7\x16\xB6\x14\xC2(\xFB,\x05+g\x9
 
 // GM/T 0002-2012 SM4 T0 table (T0[v] = L(Sbox(v) << 24)) in static .rodata;
 // T_i[v] = rotr32(T0[v], 8*i), cutting cache footprint 4x and eliminating byte packing.
-const SM4_T0: Slice[U32] = [0x8ed55b5bu32, 0xd0924242u32, 0x4deaa7a7u32, 0x06fdfbfbu32, 0xfccf3333u32, 0x65e28787u32, 0xc93df4f4u32, 0x6bb5dedeu32, 0x4e165858u32, 0x6eb4dadau32, 0x44145050u32, 0xcac10b0bu32, 0x8828a0a0u32, 0x17f8efefu32, 0x9c2cb0b0u32, 0x11051414u32, 0x872bacacu32, 0xfb669d9du32, 0xf2986a6au32, 0xae77d9d9u32, 0x822aa8a8u32, 0x46bcfafau32, 0x14041010u32, 0xcfc00f0fu32, 0x02a8aaaau32, 0x54451111u32, 0x5f134c4cu32, 0xbe269898u32, 0x6d482525u32, 0x9e841a1au32, 0x1e061818u32, 0xfd9b6666u32, 0xec9e7272u32, 0x4a430909u32, 0x10514141u32, 0x24f7d3d3u32, 0xd5934646u32, 0x53ecbfbfu32, 0xf89a6262u32, 0x927be9e9u32, 0xff33ccccu32, 0x04555151u32, 0x270b2c2cu32, 0x4f420d0du32, 0x59eeb7b7u32, 0xf3cc3f3fu32, 0x1caeb2b2u32, 0xea638989u32, 0x74e79393u32, 0x7fb1ceceu32, 0x6c1c7070u32, 0x0daba6a6u32, 0xedca2727u32, 0x28082020u32, 0x48eba3a3u32, 0xc1975656u32, 0x80820202u32, 0xa3dc7f7fu32, 0xc4965252u32, 0x12f9ebebu32, 0xa174d5d5u32, 0xb38d3e3eu32, 0xc33ffcfcu32, 0x3ea49a9au32, 0x5b461d1du32, 0x1b071c1cu32, 0x3ba59e9eu32, 0x0cfff3f3u32, 0x3ff0cfcfu32, 0xbf72cdcdu32, 0x4b175c5cu32, 0x52b8eaeau32, 0x8f810e0eu32, 0x3d586565u32, 0xcc3cf0f0u32, 0x7d196464u32, 0x7ee59b9bu32, 0x91871616u32, 0x734e3d3du32, 0x08aaa2a2u32, 0xc869a1a1u32, 0xc76aadadu32, 0x85830606u32, 0x7ab0cacau32, 0xb570c5c5u32, 0xf4659191u32, 0xb2d96b6bu32, 0xa7892e2eu32, 0x18fbe3e3u32, 0x47e8afafu32, 0x330f3c3cu32, 0x674a2d2du32, 0xb071c1c1u32, 0x0e575959u32, 0xe99f7676u32, 0xe135d4d4u32, 0x661e7878u32, 0xb4249090u32, 0x360e3838u32, 0x265f7979u32, 0xef628d8du32, 0x38596161u32, 0x95d24747u32, 0x2aa08a8au32, 0xb1259494u32, 0xaa228888u32, 0x8c7df1f1u32, 0xd73bececu32, 0x05010404u32, 0xa5218484u32, 0x9879e1e1u32, 0x9b851e1eu32, 0x84d75353u32, 0x00000000u32, 0x5e471919u32, 0x0b565d5du32, 0xe39d7e7eu32, 0x9fd04f4fu32, 0xbb279c9cu32, 0x1a534949u32, 0x7c4d3131u32, 0xee36d8d8u32, 0x0a020808u32, 0x7be49f9fu32, 0x20a28282u32, 0xd4c71313u32, 0xe8cb2323u32, 0xe69c7a7au32, 0x42e9ababu32, 0x43bdfefeu32, 0xa2882a2au32, 0x9ad14b4bu32, 0x40410101u32, 0xdbc41f1fu32, 0xd838e0e0u32, 0x61b7d6d6u32, 0x2fa18e8eu32, 0x2bf4dfdfu32, 0x3af1cbcbu32, 0xf6cd3b3bu32, 0x1dfae7e7u32, 0xe5608585u32, 0x41155454u32, 0x25a38686u32, 0x60e38383u32, 0x16acbabau32, 0x295c7575u32, 0x34a69292u32, 0xf7996e6eu32, 0xe434d0d0u32, 0x721a6868u32, 0x01545555u32, 0x19afb6b6u32, 0xdf914e4eu32, 0xfa32c8c8u32, 0xf030c0c0u32, 0x21f6d7d7u32, 0xbc8e3232u32, 0x75b3c6c6u32, 0x6fe08f8fu32, 0x691d7474u32, 0x2ef5dbdbu32, 0x6ae18b8bu32, 0x962eb8b8u32, 0x8a800a0au32, 0xfe679999u32, 0xe2c92b2bu32, 0xe0618181u32, 0xc0c30303u32, 0x8d29a4a4u32, 0xaf238c8cu32, 0x07a9aeaeu32, 0x390d3434u32, 0x1f524d4du32, 0x764f3939u32, 0xd36ebdbdu32, 0x81d65757u32, 0xb7d86f6fu32, 0xeb37dcdcu32, 0x51441515u32, 0xa6dd7b7bu32, 0x09fef7f7u32, 0xb68c3a3au32, 0x932fbcbcu32, 0x0f030c0cu32, 0x03fcffffu32, 0xc26ba9a9u32, 0xba73c9c9u32, 0xd96cb5b5u32, 0xdc6db1b1u32, 0x375a6d6du32, 0x15504545u32, 0xb98f3636u32, 0x771b6c6cu32, 0x13adbebeu32, 0xda904a4au32, 0x57b9eeeeu32, 0xa9de7777u32, 0x4cbef2f2u32, 0x837efdfdu32, 0x55114444u32, 0xbdda6767u32, 0x2c5d7171u32, 0x45400505u32, 0x631f7c7cu32, 0x50104040u32, 0x325b6969u32, 0xb8db6363u32, 0x220a2828u32, 0xc5c20707u32, 0xf531c4c4u32, 0xa88a2222u32, 0x31a79696u32, 0xf9ce3737u32, 0x977aededu32, 0x49bff6f6u32, 0x992db4b4u32, 0xa475d1d1u32, 0x90d34343u32, 0x5a124848u32, 0x58bae2e2u32, 0x71e69797u32, 0x64b6d2d2u32, 0x70b2c2c2u32, 0xad8b2626u32, 0xcd68a5a5u32, 0xcb955e5eu32, 0x624b2929u32, 0x3c0c3030u32, 0xce945a5au32, 0xab76ddddu32, 0x867ff9f9u32, 0xf1649595u32, 0x5dbbe6e6u32, 0x35f2c7c7u32, 0x2d092424u32, 0xd1c61717u32, 0xd66fb9b9u32, 0xdec51b1bu32, 0x94861212u32, 0x78186060u32, 0x30f3c3c3u32, 0x897cf5f5u32, 0x5cefb3b3u32, 0xd23ae8e8u32, 0xacdf7373u32, 0x794c3535u32, 0xa0208080u32, 0x9d78e5e5u32, 0x56edbbbbu32, 0x235e7d7du32, 0xc63ef8f8u32, 0x8bd45f5fu32, 0xe7c82f2fu32, 0xdd39e4e4u32, 0x68492121u32]
+const SM4_T0: Slice[U32] = [
+	0x8ed55b5bu32, 0xd0924242u32, 0x4deaa7a7u32, 0x06fdfbfbu32, 0xfccf3333u32, 0x65e28787u32,
+	0xc93df4f4u32, 0x6bb5dedeu32, 0x4e165858u32, 0x6eb4dadau32, 0x44145050u32, 0xcac10b0bu32,
+	0x8828a0a0u32, 0x17f8efefu32, 0x9c2cb0b0u32, 0x11051414u32, 0x872bacacu32, 0xfb669d9du32,
+	0xf2986a6au32, 0xae77d9d9u32, 0x822aa8a8u32, 0x46bcfafau32, 0x14041010u32, 0xcfc00f0fu32,
+	0x02a8aaaau32, 0x54451111u32, 0x5f134c4cu32, 0xbe269898u32, 0x6d482525u32, 0x9e841a1au32,
+	0x1e061818u32, 0xfd9b6666u32, 0xec9e7272u32, 0x4a430909u32, 0x10514141u32, 0x24f7d3d3u32,
+	0xd5934646u32, 0x53ecbfbfu32, 0xf89a6262u32, 0x927be9e9u32, 0xff33ccccu32, 0x04555151u32,
+	0x270b2c2cu32, 0x4f420d0du32, 0x59eeb7b7u32, 0xf3cc3f3fu32, 0x1caeb2b2u32, 0xea638989u32,
+	0x74e79393u32, 0x7fb1ceceu32, 0x6c1c7070u32, 0x0daba6a6u32, 0xedca2727u32, 0x28082020u32,
+	0x48eba3a3u32, 0xc1975656u32, 0x80820202u32, 0xa3dc7f7fu32, 0xc4965252u32, 0x12f9ebebu32,
+	0xa174d5d5u32, 0xb38d3e3eu32, 0xc33ffcfcu32, 0x3ea49a9au32, 0x5b461d1du32, 0x1b071c1cu32,
+	0x3ba59e9eu32, 0x0cfff3f3u32, 0x3ff0cfcfu32, 0xbf72cdcdu32, 0x4b175c5cu32, 0x52b8eaeau32,
+	0x8f810e0eu32, 0x3d586565u32, 0xcc3cf0f0u32, 0x7d196464u32, 0x7ee59b9bu32, 0x91871616u32,
+	0x734e3d3du32, 0x08aaa2a2u32, 0xc869a1a1u32, 0xc76aadadu32, 0x85830606u32, 0x7ab0cacau32,
+	0xb570c5c5u32, 0xf4659191u32, 0xb2d96b6bu32, 0xa7892e2eu32, 0x18fbe3e3u32, 0x47e8afafu32,
+	0x330f3c3cu32, 0x674a2d2du32, 0xb071c1c1u32, 0x0e575959u32, 0xe99f7676u32, 0xe135d4d4u32,
+	0x661e7878u32, 0xb4249090u32, 0x360e3838u32, 0x265f7979u32, 0xef628d8du32, 0x38596161u32,
+	0x95d24747u32, 0x2aa08a8au32, 0xb1259494u32, 0xaa228888u32, 0x8c7df1f1u32, 0xd73bececu32,
+	0x05010404u32, 0xa5218484u32, 0x9879e1e1u32, 0x9b851e1eu32, 0x84d75353u32, 0x00000000u32,
+	0x5e471919u32, 0x0b565d5du32, 0xe39d7e7eu32, 0x9fd04f4fu32, 0xbb279c9cu32, 0x1a534949u32,
+	0x7c4d3131u32, 0xee36d8d8u32, 0x0a020808u32, 0x7be49f9fu32, 0x20a28282u32, 0xd4c71313u32,
+	0xe8cb2323u32, 0xe69c7a7au32, 0x42e9ababu32, 0x43bdfefeu32, 0xa2882a2au32, 0x9ad14b4bu32,
+	0x40410101u32, 0xdbc41f1fu32, 0xd838e0e0u32, 0x61b7d6d6u32, 0x2fa18e8eu32, 0x2bf4dfdfu32,
+	0x3af1cbcbu32, 0xf6cd3b3bu32, 0x1dfae7e7u32, 0xe5608585u32, 0x41155454u32, 0x25a38686u32,
+	0x60e38383u32, 0x16acbabau32, 0x295c7575u32, 0x34a69292u32, 0xf7996e6eu32, 0xe434d0d0u32,
+	0x721a6868u32, 0x01545555u32, 0x19afb6b6u32, 0xdf914e4eu32, 0xfa32c8c8u32, 0xf030c0c0u32,
+	0x21f6d7d7u32, 0xbc8e3232u32, 0x75b3c6c6u32, 0x6fe08f8fu32, 0x691d7474u32, 0x2ef5dbdbu32,
+	0x6ae18b8bu32, 0x962eb8b8u32, 0x8a800a0au32, 0xfe679999u32, 0xe2c92b2bu32, 0xe0618181u32,
+	0xc0c30303u32, 0x8d29a4a4u32, 0xaf238c8cu32, 0x07a9aeaeu32, 0x390d3434u32, 0x1f524d4du32,
+	0x764f3939u32, 0xd36ebdbdu32, 0x81d65757u32, 0xb7d86f6fu32, 0xeb37dcdcu32, 0x51441515u32,
+	0xa6dd7b7bu32, 0x09fef7f7u32, 0xb68c3a3au32, 0x932fbcbcu32, 0x0f030c0cu32, 0x03fcffffu32,
+	0xc26ba9a9u32, 0xba73c9c9u32, 0xd96cb5b5u32, 0xdc6db1b1u32, 0x375a6d6du32, 0x15504545u32,
+	0xb98f3636u32, 0x771b6c6cu32, 0x13adbebeu32, 0xda904a4au32, 0x57b9eeeeu32, 0xa9de7777u32,
+	0x4cbef2f2u32, 0x837efdfdu32, 0x55114444u32, 0xbdda6767u32, 0x2c5d7171u32, 0x45400505u32,
+	0x631f7c7cu32, 0x50104040u32, 0x325b6969u32, 0xb8db6363u32, 0x220a2828u32, 0xc5c20707u32,
+	0xf531c4c4u32, 0xa88a2222u32, 0x31a79696u32, 0xf9ce3737u32, 0x977aededu32, 0x49bff6f6u32,
+	0x992db4b4u32, 0xa475d1d1u32, 0x90d34343u32, 0x5a124848u32, 0x58bae2e2u32, 0x71e69797u32,
+	0x64b6d2d2u32, 0x70b2c2c2u32, 0xad8b2626u32, 0xcd68a5a5u32, 0xcb955e5eu32, 0x624b2929u32,
+	0x3c0c3030u32, 0xce945a5au32, 0xab76ddddu32, 0x867ff9f9u32, 0xf1649595u32, 0x5dbbe6e6u32,
+	0x35f2c7c7u32, 0x2d092424u32, 0xd1c61717u32, 0xd66fb9b9u32, 0xdec51b1bu32, 0x94861212u32,
+	0x78186060u32, 0x30f3c3c3u32, 0x897cf5f5u32, 0x5cefb3b3u32, 0xd23ae8e8u32, 0xacdf7373u32,
+	0x794c3535u32, 0xa0208080u32, 0x9d78e5e5u32, 0x56edbbbbu32, 0x235e7d7du32, 0xc63ef8f8u32,
+	0x8bd45f5fu32, 0xe7c82f2fu32, 0xdd39e4e4u32, 0x68492121u32,
+]
 
 // NIST SP 800-38D / RFC 8998 SM4-GCM parameters
 const SM4_GCM_NONCE_SIZE: I64 = 12
@@ -20,13 +64,13 @@ fun Sm4GfMul(aIn: U8, bIn: U8) -> U8 {
 	var res: U32 = 0 as U32
 	var i: I64 = 0
 	for i < 8 {
-		if b & 1 as U32 != 0 as U32 {
+		if (b & (1 as U32)) != 0 as U32 {
 			res = res ^ a
 		}
-		let hi = a & 0x80 as U32
-		a = a << 1 & 0xFF as U32
+		let hi = a & (0x80 as U32)
+		a = (a << 1) & (0xFF as U32)
 		if hi != 0 as U32 {
-			a = a ^ 0xF5 as U32
+			a = a ^ (0xF5 as U32)
 		}
 		b = b >> 1
 		i += 1
@@ -35,12 +79,14 @@ fun Sm4GfMul(aIn: U8, bIn: U8) -> U8 {
 }
 
 fun Sm4GfInv(a: U8) -> U8 {
-	if a == 0 as U8 { return 0 as U8 }
+	if a == 0 as U8 {
+		return 0 as U8
+	}
 	var res: U8 = 1 as U8
 	var base = a
 	var e: I64 = 254
 	for e > 0 {
-		if e & 1 != 0 {
+		if (e & 1) != 0 {
 			res = Sm4GfMul(res, base)
 		}
 		base = Sm4GfMul(base, base)
@@ -51,10 +97,10 @@ fun Sm4GfInv(a: U8) -> U8 {
 
 fun Sm4ByteParity(vIn: U32) -> U32 {
 	var v = vIn
-	v = v ^ v >> 4
-	v = v ^ v >> 2
-	v = v ^ v >> 1
-	v & 1 as U32
+	v = v ^ (v >> 4)
+	v = v ^ (v >> 2)
+	v = v ^ (v >> 1)
+	v & (1 as U32)
 }
 
 fun Sm4Affine(x: U8) -> U8 {
@@ -64,12 +110,16 @@ fun Sm4Affine(x: U8) -> U8 {
 	var i: I64 = 0
 	for i < 8 {
 		let sh = i as U32
-		let row = if i == 0 { mask0 } else { (mask0 >> sh | mask0 << 8 as U32 - sh) & 0xFF as U32 }
+		let row = if i == 0 {
+			mask0
+		} else {
+			((mask0 >> sh) | (mask0 << (8 as U32 - sh))) & (0xFF as U32)
+		}
 		let bit = Sm4ByteParity(row & xv)
-		out = out << 1 | bit
+		out = (out << 1) | bit
 		i += 1
 	}
-	(out ^ 0xD3 as U32) as U8
+	(out ^ (0xD3 as U32)) as U8
 }
 
 /// Computes an entry of the GM/T 0002-2012 SM4 S-box algebraically over GF(2^8).
@@ -85,17 +135,19 @@ fun Sm4SboxLookup(x: U8) -> U8 {
 @Inline
 fun Sm4Rotl32(x: U32, n: I64) -> U32 {
 	let s = (n & 31) as U32
-	if s == 0 as U32 { return x }
-	x << s | x >> 32 as U32 - s
+	if s == 0 as U32 {
+		return x
+	}
+	(x << s) | (x >> (32 as U32 - s))
 }
 
 @Inline
 fun Sm4Tau(a: U32) -> U32 {
-	let b0 = Sm4SboxLookup((a >> 24 & 0xFF as U32) as U8) as U32
-	let b1 = Sm4SboxLookup((a >> 16 & 0xFF as U32) as U8) as U32
-	let b2 = Sm4SboxLookup((a >> 8 & 0xFF as U32) as U8) as U32
-	let b3 = Sm4SboxLookup((a & 0xFF as U32) as U8) as U32
-	b0 << 24 | b1 << 16 | b2 << 8 | b3
+	let b0 = Sm4SboxLookup(((a >> 24) & (0xFF as U32)) as U8) as U32
+	let b1 = Sm4SboxLookup(((a >> 16) & (0xFF as U32)) as U8) as U32
+	let b2 = Sm4SboxLookup(((a >> 8) & (0xFF as U32)) as U8) as U32
+	let b3 = Sm4SboxLookup((a & (0xFF as U32)) as U8) as U32
+	(b0 << 24) | (b1 << 16) | (b2 << 8) | b3
 }
 
 @Inline
@@ -115,11 +167,11 @@ fun Sm4TTable(x: U32) -> U32 {
 	unsafe {
 		fixed (SM4_T0) {
 			let tp = SM4_T0.AsPtr()
-			let t0 = tp[(x >> 24 & 0xFFu32) as I64]
-			let t1 = tp[(x >> 16 & 0xFFu32) as I64]
-			let t2 = tp[(x >> 8 & 0xFFu32) as I64]
+			let t0 = tp[((x >> 24) & 0xFFu32) as I64]
+			let t1 = tp[((x >> 16) & 0xFFu32) as I64]
+			let t2 = tp[((x >> 8) & 0xFFu32) as I64]
 			let t3 = tp[(x & 0xFFu32) as I64]
-			t0 ^ (t1 >> 8u32 | t1 << 24u32) ^ (t2 >> 16u32 | t2 << 16u32) ^ (t3 >> 24u32 | t3 << 8u32)
+			t0 ^ ((t1 >> 8u32) | (t1 << 24u32)) ^ ((t2 >> 16u32) | (t2 << 16u32)) ^ ((t3 >> 24u32) | (t3 << 8u32))
 		}
 	}
 }
@@ -129,10 +181,10 @@ fun Sm4TTablePtr(tp: *U32, x: U32) -> U32 {
 	// SAFETY: Caller guarantees `tp` points to the 256-entry `SM4_T0` table; byte masks keep indices in `0..255`.
 	unsafe {
 		let t0 = tp[(x >> 24u32) as I64]
-		let t1 = tp[(x >> 16u32 & 0xFFu32) as I64]
-		let t2 = tp[(x >> 8u32 & 0xFFu32) as I64]
+		let t1 = tp[((x >> 16u32) & 0xFFu32) as I64]
+		let t2 = tp[((x >> 8u32) & 0xFFu32) as I64]
 		let t3 = tp[(x & 0xFFu32) as I64]
-		t0 ^ (t1 >> 8u32 | t1 << 24u32) ^ (t2 >> 16u32 | t2 << 16u32) ^ (t3 >> 24u32 | t3 << 8u32)
+		t0 ^ ((t1 >> 8u32) | (t1 << 24u32)) ^ ((t2 >> 16u32) | (t2 << 16u32)) ^ ((t3 >> 24u32) | (t3 << 8u32))
 	}
 }
 
@@ -141,7 +193,7 @@ fun Sm4Ck(i: I64) -> U32 {
 	let c1 = ((4 * i + 1) * 7 & 0xFF) as U32
 	let c2 = ((4 * i + 2) * 7 & 0xFF) as U32
 	let c3 = ((4 * i + 3) * 7 & 0xFF) as U32
-	c0 << 24 | c1 << 16 | c2 << 8 | c3
+	(c0 << 24) | (c1 << 16) | (c2 << 8) | c3
 }
 
 struct Sm4Words {
@@ -156,10 +208,10 @@ fun Sm4LoadWordsPtr(p: *U8) -> Sm4Words {
 	// SAFETY: Caller guarantees `p` points to at least 16 readable bytes.
 	unsafe {
 		Sm4Words{
-			w0: p[0] as U32 << 24u32 | p[1] as U32 << 16u32 | p[2] as U32 << 8u32 | p[3] as U32
-			w1: p[4] as U32 << 24u32 | p[5] as U32 << 16u32 | p[6] as U32 << 8u32 | p[7] as U32
-			w2: p[8] as U32 << 24u32 | p[9] as U32 << 16u32 | p[10] as U32 << 8u32 | p[11] as U32
-			w3: p[12] as U32 << 24u32 | p[13] as U32 << 16u32 | p[14] as U32 << 8u32 | p[15] as U32
+			w0: ((p[0] as U32) << 24u32) | ((p[1] as U32) << 16u32) | ((p[2] as U32) << 8u32) | (p[3] as U32)
+			w1: ((p[4] as U32) << 24u32) | ((p[5] as U32) << 16u32) | ((p[6] as U32) << 8u32) | (p[7] as U32)
+			w2: ((p[8] as U32) << 24u32) | ((p[9] as U32) << 16u32) | ((p[10] as U32) << 8u32) | (p[11] as U32)
+			w3: ((p[12] as U32) << 24u32) | ((p[13] as U32) << 16u32) | ((p[14] as U32) << 8u32) | (p[15] as U32)
 		}
 	}
 }
@@ -216,10 +268,10 @@ fun Sm4WordsToBytes(w: Sm4Words) -> List[U8] {
 
 @Inline
 fun PushBeU32ToAt(out: List[U8], off: I64, v: U32) {
-	out.Set(off, (v >> 24 & 0xFF as U32) as U8)
-	out.Set(off + 1, (v >> 16 & 0xFF as U32) as U8)
-	out.Set(off + 2, (v >> 8 & 0xFF as U32) as U8)
-	out.Set(off + 3, (v & 0xFF as U32) as U8)
+	out.Set(off, ((v >> 24) & (0xFF as U32)) as U8)
+	out.Set(off + 1, ((v >> 16) & (0xFF as U32)) as U8)
+	out.Set(off + 2, ((v >> 8) & (0xFF as U32)) as U8)
+	out.Set(off + 3, (v & (0xFF as U32)) as U8)
 }
 
 /// Evaluates SM4 rounds directly from a round-key pointer (zero 128-byte copy per block).
@@ -338,10 +390,10 @@ def Sm4Cipher {
 		if key.Len() != 16 {
 			return .Err(GmError.New(.InvalidKey, "sm4: key must be 16 bytes"))
 		}
-		var k0 = ReadBeU32(key, 0) ^ 0xA3B1BAC6 as U32
-		var k1 = ReadBeU32(key, 4) ^ 0x56AA3350 as U32
-		var k2 = ReadBeU32(key, 8) ^ 0x677D9197 as U32
-		var k3 = ReadBeU32(key, 12) ^ 0xB27022DC as U32
+		var k0 = ReadBeU32(key, 0) ^ (0xA3B1BAC6 as U32)
+		var k1 = ReadBeU32(key, 4) ^ (0x56AA3350 as U32)
+		var k2 = ReadBeU32(key, 8) ^ (0x677D9197 as U32)
+		var k3 = ReadBeU32(key, 12) ^ (0xB27022DC as U32)
 
 		var rk: Array[U32, 32] = Array.Zero()
 		var drk: Array[U32, 32] = Array.Zero()
@@ -362,7 +414,7 @@ def Sm4Cipher {
 	}
 
 	fun CryptWords(self, roundKeys: Array[U32, 32], inp: Sm4Words) -> Sm4Words {
-		var rk = roundKeys
+		let rk = roundKeys
 		// SAFETY: `rk` is a 32-element stack array valid for the duration of `Sm4CryptWordsPtr`.
 		unsafe {
 			Sm4CryptWordsPtr(rk.AsPtr(), inp)
@@ -370,26 +422,30 @@ def Sm4Cipher {
 	}
 
 	fun EncryptBlockAt(self, src: List[U8], off: I64) -> List[U8] {
-		var rk = self.rk
+		let rk = self.rk
 		// SAFETY: `rk` is a 32-element stack array valid for `Sm4CryptWordsPtr`.
-		let w = unsafe { Sm4CryptWordsPtr(rk.AsPtr(), Sm4Words{
-			w0: ReadBeU32(src, off)
-			w1: ReadBeU32(src, off + 4)
-			w2: ReadBeU32(src, off + 8)
-			w3: ReadBeU32(src, off + 12)
-		}) }
+		let w = unsafe {
+			Sm4CryptWordsPtr(rk.AsPtr(), Sm4Words{
+				w0: ReadBeU32(src, off)
+				w1: ReadBeU32(src, off + 4)
+				w2: ReadBeU32(src, off + 8)
+				w3: ReadBeU32(src, off + 12)
+			})
+		}
 		Sm4WordsToBytes(w)
 	}
 
 	fun DecryptBlockAt(self, src: List[U8], off: I64) -> List[U8] {
-		var drk = self.drk
+		let drk = self.drk
 		// SAFETY: `drk` is a 32-element stack array valid for `Sm4CryptWordsPtr`.
-		let w = unsafe { Sm4CryptWordsPtr(drk.AsPtr(), Sm4Words{
-			w0: ReadBeU32(src, off)
-			w1: ReadBeU32(src, off + 4)
-			w2: ReadBeU32(src, off + 8)
-			w3: ReadBeU32(src, off + 12)
-		}) }
+		let w = unsafe {
+			Sm4CryptWordsPtr(drk.AsPtr(), Sm4Words{
+				w0: ReadBeU32(src, off)
+				w1: ReadBeU32(src, off + 4)
+				w2: ReadBeU32(src, off + 8)
+				w3: ReadBeU32(src, off + 12)
+			})
+		}
 		Sm4WordsToBytes(w)
 	}
 
@@ -419,14 +475,16 @@ def Sm4Cipher {
 		if dstOff < 0 || dstOff + 16 > dst.Len() {
 			return .Err(GmError.New(.InvalidInput, "sm4: destination block out of bounds"))
 		}
-		var rk = self.rk
+		let rk = self.rk
 		// SAFETY: `rk` is a 32-element stack array valid for `Sm4CryptWordsPtr`.
-		let w = unsafe { Sm4CryptWordsPtr(rk.AsPtr(), Sm4Words{
-			w0: ReadBeU32(src, srcOff)
-			w1: ReadBeU32(src, srcOff + 4)
-			w2: ReadBeU32(src, srcOff + 8)
-			w3: ReadBeU32(src, srcOff + 12)
-		}) }
+		let w = unsafe {
+			Sm4CryptWordsPtr(rk.AsPtr(), Sm4Words{
+				w0: ReadBeU32(src, srcOff)
+				w1: ReadBeU32(src, srcOff + 4)
+				w2: ReadBeU32(src, srcOff + 8)
+				w3: ReadBeU32(src, srcOff + 12)
+			})
+		}
 		Sm4WriteWords(w, dst, dstOff)
 		.Ok(.())
 	}
@@ -439,14 +497,16 @@ def Sm4Cipher {
 		if dstOff < 0 || dstOff + 16 > dst.Len() {
 			return .Err(GmError.New(.InvalidInput, "sm4: destination block out of bounds"))
 		}
-		var drk = self.drk
+		let drk = self.drk
 		// SAFETY: `drk` is a 32-element stack array valid for `Sm4CryptWordsPtr`.
-		let w = unsafe { Sm4CryptWordsPtr(drk.AsPtr(), Sm4Words{
-			w0: ReadBeU32(src, srcOff)
-			w1: ReadBeU32(src, srcOff + 4)
-			w2: ReadBeU32(src, srcOff + 8)
-			w3: ReadBeU32(src, srcOff + 12)
-		}) }
+		let w = unsafe {
+			Sm4CryptWordsPtr(drk.AsPtr(), Sm4Words{
+				w0: ReadBeU32(src, srcOff)
+				w1: ReadBeU32(src, srcOff + 4)
+				w2: ReadBeU32(src, srcOff + 8)
+				w3: ReadBeU32(src, srcOff + 12)
+			})
+		}
 		Sm4WriteWords(w, dst, dstOff)
 		.Ok(.())
 	}
@@ -460,7 +520,7 @@ def Sm4Cipher {
 		if rounds < 0 {
 			return .Err(GmError.New(.InvalidInput, "sm4: rounds must be non-negative"))
 		}
-		var rk = self.rk
+		let rk = self.rk
 		var w = Sm4Words{
 			w0: ReadBeU32(block, 0)
 			w1: ReadBeU32(block, 4)
@@ -515,7 +575,7 @@ pub fun Pkcs7Unpad(data: List[U8], blockSize: I64) -> List[U8] ! GmError {
 	let padByte = data[n - 1] as U64
 	let blockU = blockSize as U64
 	// Range check in 1..blockSize, accumulated branchlessly (1 means invalid).
-	let badRange = (padByte > blockU) as U64 | (padByte == zero) as U64
+	let badRange = ((padByte > blockU) as U64) | ((padByte == zero) as U64)
 	var bad: U64 = badRange
 	var i: I64 = 0
 	for i < blockSize {
@@ -523,8 +583,8 @@ pub fun Pkcs7Unpad(data: List[U8], blockSize: I64) -> List[U8] ! GmError {
 		let byteVal = data[idx] as U64
 		let diff = byteVal ^ padByte
 		// All-ones mask when i < padLen, zero otherwise (unsigned underflow).
-		let mask = zero - (i as U64 - padByte >> 63)
-		bad = bad | diff & mask
+		let mask = zero - ((i as U64 - padByte) >> 63)
+		bad = bad | (diff & mask)
 		i += 1
 	}
 	if bad != zero {

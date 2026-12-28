@@ -78,7 +78,12 @@ pub fun Sm4GcmSealChecked(key: List[U8], nonce: List[U8], plaintext: List[U8], a
 }
 
 /// Opens SM4-GCM ciphertext returning a structured `GmError`.
-pub fun Sm4GcmOpenChecked(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! GmError {
+pub fun Sm4GcmOpenChecked(
+	key: List[U8],
+	nonce: List[U8],
+	ciphertextWithTag: List[U8],
+	aad: List[U8],
+) -> List[U8] ! GmError {
 	Sm4GcmOpen(key, nonce, ciphertextWithTag, aad)
 }
 

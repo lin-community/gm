@@ -4,7 +4,7 @@
 /// Encrypts `plaintext` with SM4-ECB using PKCS#7 padding (4-block interleaved batch path).
 pub fun Sm4EcbEncrypt(key: List[U8], plaintext: List[U8]) -> List[U8] ! GmError {
 	let cipher = try Sm4Cipher.New(key)
-	var rk = cipher.rk
+	let rk = cipher.rk
 	let n = plaintext.Len()
 	let rem = n % 16
 	let padLen = 16 - rem
@@ -61,7 +61,7 @@ pub fun Sm4EcbDecrypt(key: List[U8], ciphertext: List[U8]) -> List[U8] ! GmError
 	if n == 0 || n % 16 != 0 {
 		return .Err(GmError.New(.InvalidCiphertext, "sm4-ecb: ciphertext length must be a positive multiple of 16"))
 	}
-	var drk = cipher.drk
+	let drk = cipher.drk
 	let plainPadded = ZeroBytes(n)
 	var off: I64 = 0
 	// SAFETY: `plainPadded` and `ciphertext` both have length `n` (multiple of 16), and `drk` has 32 elements; `fixed` pins both buffers.
@@ -102,14 +102,14 @@ pub fun Sm4CbcEncrypt(key: List[U8], iv: List[U8], plaintext: List[U8]) -> List[
 	let cipher = try Sm4Cipher.New(key)
 	let padded = try Pkcs7Pad(plaintext, 16)
 	let out = ZeroBytes(padded.Len())
-	var rk = cipher.rk
+	let rk = cipher.rk
 	var prev: Array[U8, 16] = Array.Zero()
 	var k: I64 = 0
 	for k < 16 {
 		prev[k] = iv[k]
 		k += 1
 	}
-	var xored: Array[U8, 16] = Array.Zero()
+	let xored: Array[U8, 16] = Array.Zero()
 	var off: I64 = 0
 	// SAFETY: `padded` and `out` have identical length (multiple of 16), `prev`/`xored` are 16 bytes, `rk` has 32 elements; `fixed` pins buffers.
 	unsafe {
@@ -142,14 +142,14 @@ pub fun Sm4CbcDecrypt(key: List[U8], iv: List[U8], ciphertext: List[U8]) -> List
 	}
 	let cipher = try Sm4Cipher.New(key)
 	let plainPadded = ZeroBytes(n)
-	var drk = cipher.drk
+	let drk = cipher.drk
 	var prev: Array[U8, 16] = Array.Zero()
 	var k: I64 = 0
 	for k < 16 {
 		prev[k] = iv[k]
 		k += 1
 	}
-	var dec: Array[U8, 16] = Array.Zero()
+	let dec: Array[U8, 16] = Array.Zero()
 	var off: I64 = 0
 	// SAFETY: `ciphertext` and `plainPadded` have length `n` (multiple of 16), `prev`/`dec` are 16 bytes, `drk` has 32 elements; `fixed` pins buffers.
 	unsafe {
@@ -197,15 +197,17 @@ pub fun Sm4CtrCrypt(key: List[U8], iv: List[U8], data: List[U8]) -> List[U8] ! G
 	let cipher = try Sm4Cipher.New(key)
 	let n = data.Len()
 	let out = ZeroBytes(n)
-	if n == 0 { return .Ok(out) }
-	var rk = cipher.rk
+	if n == 0 {
+		return .Ok(out)
+	}
+	let rk = cipher.rk
 	var ctr = Sm4Words{
 		w0: ReadBeU32(iv, 0)
 		w1: ReadBeU32(iv, 4)
 		w2: ReadBeU32(iv, 8)
 		w3: ReadBeU32(iv, 12)
 	}
-	var ks: Array[U8, 16] = Array.Zero()
+	let ks: Array[U8, 16] = Array.Zero()
 	var off: I64 = 0
 	// SAFETY: `out` and `data` both have length `n`, `ks` is 16 bytes, `rk` has 32 elements; `fixed` pins both buffers.
 	unsafe {

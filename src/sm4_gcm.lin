@@ -12,13 +12,13 @@ struct Gf128 {
 fun ReadBeU64(buf: List[U8], off: I64) -> U64 {
 	let hi = ReadBeU32(buf, off) as U64
 	let lo = ReadBeU32(buf, off + 4) as U64
-	hi << 32 | lo
+	(hi << 32) | lo
 }
 
 @Inline
 fun PushBeU64(out: List[U8], v: U64) {
-	PushBeU32(out, (v >> 32 & 0xFFFFFFFF as U64) as U32)
-	PushBeU32(out, (v & 0xFFFFFFFF as U64) as U32)
+	PushBeU32(out, ((v >> 32) & (0xFFFFFFFF as U64)) as U32)
+	PushBeU32(out, (v & (0xFFFFFFFF as U64)) as U32)
 }
 
 @Inline
@@ -43,7 +43,7 @@ const GCM_RED4_BIT3: U64 = 0xE100000000000000 as U64
 /// Returns `true` when hardware carry-less multiply (`PCLMULQDQ` / `PMULL`) is available.
 @NoGC
 fun Sm4GcmClmulSupported() -> Bool {
-	BuildTarget.ARCH == .X86_64 && cpu.Has(.Pclmulqdq) || BuildTarget.ARCH == .AArch64 && cpu.Has(.Pmull)
+	(BuildTarget.ARCH == .X86_64 && cpu.Has(.Pclmulqdq)) || (BuildTarget.ARCH == .AArch64 && cpu.Has(.Pmull))
 }
 
 /// Reflected GF(2^128) GHASH multiply via Gueron's 3-CLMUL Karatsuba algorithm.
@@ -69,23 +69,23 @@ fun Sm4GhashMulClmul(var yLo: U64, var yHi: U64, hLo: U64, hHi: U64, hXor: U64) 
 	let p2 = t1Lo ^ mHi
 	let p3 = t1Hi
 
-	let r3 = p3 << 1u64 | p2 >> 63u64
-	let r2 = p2 << 1u64 | p1 >> 63u64
-	let r1 = p1 << 1u64 | p0 >> 63u64
+	let r3 = (p3 << 1u64) | (p2 >> 63u64)
+	let r2 = (p2 << 1u64) | (p1 >> 63u64)
+	let r1 = (p1 << 1u64) | (p0 >> 63u64)
 	let r0 = p0 << 1u64
 
-	let a1 = r1 ^ r0 << 63u64 ^ r0 << 62u64 ^ r0 << 57u64
-	let a2 = r2 ^ r0 ^ r0 >> 1u64 ^ r0 >> 2u64 ^ r0 >> 7u64
-	yLo = a2 ^ a1 << 63u64 ^ a1 << 62u64 ^ a1 << 57u64
-	yHi = r3 ^ a1 ^ a1 >> 1u64 ^ a1 >> 2u64 ^ a1 >> 7u64
+	let a1 = r1 ^ (r0 << 63u64) ^ (r0 << 62u64) ^ (r0 << 57u64)
+	let a2 = r2 ^ r0 ^ (r0 >> 1u64) ^ (r0 >> 2u64) ^ (r0 >> 7u64)
+	yLo = a2 ^ (a1 << 63u64) ^ (a1 << 62u64) ^ (a1 << 57u64)
+	yHi = r3 ^ a1 ^ (a1 >> 1u64) ^ (a1 >> 2u64) ^ (a1 >> 7u64)
 }
 
 fun Gf128Shift1(v: Gf128) -> Gf128 {
-	let lsb = v.lo & 1 as U64
+	let lsb = v.lo & (1 as U64)
 	let mask = 0 as U64 - lsb
 	Gf128{
-		hi: v.hi >> 1 ^ GCM_REDUCTION_POLY & mask
-		lo: v.lo >> 1 | v.hi << 63
+		hi: (v.hi >> 1) ^ (GCM_REDUCTION_POLY & mask)
+		lo: (v.lo >> 1) | (v.hi << 63)
 	}
 }
 
@@ -105,19 +105,19 @@ fun GfTableFromH(h: Gf128) -> GfTable {
 	for n < 16 {
 		var hi: U64 = 0 as U64
 		var lo: U64 = 0 as U64
-		if n & 8 != 0 {
+		if (n & 8) != 0 {
 			hi = hi ^ h.hi
 			lo = lo ^ h.lo
 		}
-		if n & 4 != 0 {
+		if (n & 4) != 0 {
 			hi = hi ^ s1.hi
 			lo = lo ^ s1.lo
 		}
-		if n & 2 != 0 {
+		if (n & 2) != 0 {
 			hi = hi ^ s2.hi
 			lo = lo ^ s2.lo
 		}
-		if n & 1 != 0 {
+		if (n & 1) != 0 {
 			hi = hi ^ s3.hi
 			lo = lo ^ s3.lo
 		}
@@ -144,38 +144,38 @@ fun Gf128MulTable(x: Gf128, t: GfTable) -> Gf128 {
 	var k: I64 = 0
 	for k < 16 {
 		let m0 = 0u64 - (zLo & 1u64)
-		let m1 = 0u64 - (zLo >> 1 & 1u64)
-		let m2 = 0u64 - (zLo >> 2 & 1u64)
-		let m3 = 0u64 - (zLo >> 3 & 1u64)
-		let redHi = GCM_RED4_BIT0 & m0 ^ GCM_RED4_BIT1 & m1 ^ GCM_RED4_BIT2 & m2 ^ GCM_RED4_BIT3 & m3
-		zLo = zLo >> 4 | zHi << 60
-		zHi = zHi >> 4 ^ redHi
+		let m1 = 0u64 - ((zLo >> 1) & 1u64)
+		let m2 = 0u64 - ((zLo >> 2) & 1u64)
+		let m3 = 0u64 - ((zLo >> 3) & 1u64)
+		let redHi = (GCM_RED4_BIT0 & m0) ^ (GCM_RED4_BIT1 & m1) ^ (GCM_RED4_BIT2 & m2) ^ (GCM_RED4_BIT3 & m3)
+		zLo = (zLo >> 4) | (zHi << 60)
+		zHi = (zHi >> 4) ^ redHi
 		let b0 = 0u64 - (w & 1u64)
-		let b1 = 0u64 - (w >> 1 & 1u64)
-		let b2 = 0u64 - (w >> 2 & 1u64)
-		let b3 = 0u64 - (w >> 3 & 1u64)
+		let b1 = 0u64 - ((w >> 1) & 1u64)
+		let b2 = 0u64 - ((w >> 2) & 1u64)
+		let b3 = 0u64 - ((w >> 3) & 1u64)
 		w = w >> 4
-		zHi = zHi ^ h3Hi & b0 ^ h2Hi & b1 ^ h1Hi & b2 ^ h0Hi & b3
-		zLo = zLo ^ h3Lo & b0 ^ h2Lo & b1 ^ h1Lo & b2 ^ h0Lo & b3
+		zHi = zHi ^ (h3Hi & b0) ^ (h2Hi & b1) ^ (h1Hi & b2) ^ (h0Hi & b3)
+		zLo = zLo ^ (h3Lo & b0) ^ (h2Lo & b1) ^ (h1Lo & b2) ^ (h0Lo & b3)
 		k += 1
 	}
 	w = x.hi
 	k = 0
 	for k < 16 {
 		let m0 = 0u64 - (zLo & 1u64)
-		let m1 = 0u64 - (zLo >> 1 & 1u64)
-		let m2 = 0u64 - (zLo >> 2 & 1u64)
-		let m3 = 0u64 - (zLo >> 3 & 1u64)
-		let redHi = GCM_RED4_BIT0 & m0 ^ GCM_RED4_BIT1 & m1 ^ GCM_RED4_BIT2 & m2 ^ GCM_RED4_BIT3 & m3
-		zLo = zLo >> 4 | zHi << 60
-		zHi = zHi >> 4 ^ redHi
+		let m1 = 0u64 - ((zLo >> 1) & 1u64)
+		let m2 = 0u64 - ((zLo >> 2) & 1u64)
+		let m3 = 0u64 - ((zLo >> 3) & 1u64)
+		let redHi = (GCM_RED4_BIT0 & m0) ^ (GCM_RED4_BIT1 & m1) ^ (GCM_RED4_BIT2 & m2) ^ (GCM_RED4_BIT3 & m3)
+		zLo = (zLo >> 4) | (zHi << 60)
+		zHi = (zHi >> 4) ^ redHi
 		let b0 = 0u64 - (w & 1u64)
-		let b1 = 0u64 - (w >> 1 & 1u64)
-		let b2 = 0u64 - (w >> 2 & 1u64)
-		let b3 = 0u64 - (w >> 3 & 1u64)
+		let b1 = 0u64 - ((w >> 1) & 1u64)
+		let b2 = 0u64 - ((w >> 2) & 1u64)
+		let b3 = 0u64 - ((w >> 3) & 1u64)
 		w = w >> 4
-		zHi = zHi ^ h3Hi & b0 ^ h2Hi & b1 ^ h1Hi & b2 ^ h0Hi & b3
-		zLo = zLo ^ h3Lo & b0 ^ h2Lo & b1 ^ h1Lo & b2 ^ h0Lo & b3
+		zHi = zHi ^ (h3Hi & b0) ^ (h2Hi & b1) ^ (h1Hi & b2) ^ (h0Hi & b3)
+		zLo = zLo ^ (h3Lo & b0) ^ (h2Lo & b1) ^ (h1Lo & b2) ^ (h0Lo & b3)
 		k += 1
 	}
 	Gf128{ hi: zHi; lo: zLo }
@@ -200,9 +200,9 @@ fun GhashUpdateSlice(yIn: Gf128, t: GfTable, data: List[U8], dataLen: I64) -> Gf
 		for off + i < dataLen {
 			let b = data[off + i] as U64
 			if i < 8 {
-				hi = hi | b << (56 - i * 8) as U64
+				hi = hi | (b << ((56 - i * 8) as U64))
 			} else {
-				lo = lo | b << (120 - i * 8) as U64
+				lo = lo | (b << ((120 - i * 8) as U64))
 			}
 			i += 1
 		}
@@ -228,9 +228,9 @@ fun GhashUpdateSliceClmul(yIn: Gf128, hLo: U64, hHi: U64, hXor: U64, data: List[
 		for off + i < dataLen {
 			let b = data[off + i] as U64
 			if i < 8 {
-				hi = hi | b << (56 - i * 8) as U64
+				hi = hi | (b << ((56 - i * 8) as U64))
 			} else {
-				lo = lo | b << (120 - i * 8) as U64
+				lo = lo | (b << ((120 - i * 8) as U64))
 			}
 			i += 1
 		}
@@ -272,15 +272,17 @@ fun Sm4GhashCompute(h: Gf128, aad: List[U8], ctBuf: List[U8], ctLen: I64) -> Gf1
 
 /// 4-block interleaved SM4-GCM GCTR over `data[0..dataLen]` using `core.simd.U8x16` XOR.
 fun GcmGctrWordsRange(cipher: Sm4Cipher, j0: Sm4Words, data: List[U8], dataLen: I64, out: List[U8]) {
-	if dataLen == 0 { return }
-	var rk = cipher.rk
+	if dataLen == 0 {
+		return
+	}
+	let rk = cipher.rk
 	var ctr = Sm4Words{
 		w0: j0.w0
 		w1: j0.w1
 		w2: j0.w2
 		w3: j0.w3 + 1u32
 	}
-	var ks: Array[U8, 16] = Array.Zero()
+	let ks: Array[U8, 16] = Array.Zero()
 	var off: I64 = 0
 	// SAFETY: Caller guarantees `data.Len() >= dataLen` and `out.Len() >= dataLen`; `ks` is 16 bytes, `rk` has 32 elements; `fixed` pins both buffers.
 	unsafe {
@@ -365,21 +367,29 @@ pub fun Sm4GcmSeal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: Lis
 
 /// Encrypts and authenticates `plaintext` under SM4-GCM with a truncated authentication tag.
 /// Requires a 12-byte nonce; `tagLen` must be in `12..16` bytes (NIST SP 800-38D §5.2.1.2).
-pub fun Sm4GcmSealWithTagLen(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8], tagLen: I64) -> List[U8] ! GmError {
+pub fun Sm4GcmSealWithTagLen(
+	key: List[U8],
+	nonce: List[U8],
+	plaintext: List[U8],
+	aad: List[U8],
+	tagLen: I64,
+) -> List[U8] ! GmError {
 	try Sm4GcmValidateNonce(nonce)
 	try Sm4GcmValidateTagLen(tagLen)
 	let cipher = try Sm4Cipher.New(key)
-	var rk = cipher.rk
+	let rk = cipher.rk
 	// SAFETY: `rk` is a 32-element stack array valid for `Sm4CryptWordsPtr`.
-	let hw = unsafe { Sm4CryptWordsPtr(rk.AsPtr(), Sm4Words{
-		w0: 0u32
-		w1: 0u32
-		w2: 0u32
-		w3: 0u32
-	}) }
+	let hw = unsafe {
+		Sm4CryptWordsPtr(rk.AsPtr(), Sm4Words{
+			w0: 0u32
+			w1: 0u32
+			w2: 0u32
+			w3: 0u32
+		})
+	}
 	let h = Gf128{
-		hi: hw.w0 as U64 << 32 | hw.w1 as U64
-		lo: hw.w2 as U64 << 32 | hw.w3 as U64
+		hi: ((hw.w0 as U64) << 32) | (hw.w1 as U64)
+		lo: ((hw.w2 as U64) << 32) | (hw.w3 as U64)
 	}
 	let j0 = GcmJ0Words(nonce)
 	let ctLen = plaintext.Len()
@@ -389,10 +399,10 @@ pub fun Sm4GcmSealWithTagLen(key: List[U8], nonce: List[U8], plaintext: List[U8]
 	// SAFETY: `rk` is a 32-element stack array valid for `Sm4CryptWordsPtr`.
 	let ej0 = unsafe { Sm4CryptWordsPtr(rk.AsPtr(), j0) }
 	let tagWords = Sm4Words{
-		w0: (s.hi >> 32) as U32 ^ ej0.w0
-		w1: (s.hi & 0xFFFFFFFFu64) as U32 ^ ej0.w1
-		w2: (s.lo >> 32) as U32 ^ ej0.w2
-		w3: (s.lo & 0xFFFFFFFFu64) as U32 ^ ej0.w3
+		w0: ((s.hi >> 32) as U32) ^ ej0.w0
+		w1: ((s.hi & 0xFFFFFFFFu64) as U32) ^ ej0.w1
+		w2: ((s.lo >> 32) as U32) ^ ej0.w2
+		w3: ((s.lo & 0xFFFFFFFFu64) as U32) ^ ej0.w3
 	}
 	if tagLen == 16 {
 		Sm4WriteWords(tagWords, out, ctLen)
@@ -414,24 +424,32 @@ pub fun Sm4GcmOpen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], 
 
 /// Verifies a `tagLen`-byte truncated authentication tag in constant time and decrypts SM4-GCM `ciphertextWithTag`.
 /// Requires a 12-byte nonce; `tagLen` must be in `12..16` bytes.
-pub fun Sm4GcmOpenWithTagLen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8], tagLen: I64) -> List[U8] ! GmError {
+pub fun Sm4GcmOpenWithTagLen(
+	key: List[U8],
+	nonce: List[U8],
+	ciphertextWithTag: List[U8],
+	aad: List[U8],
+	tagLen: I64,
+) -> List[U8] ! GmError {
 	try Sm4GcmValidateNonce(nonce)
 	try Sm4GcmValidateTagLen(tagLen)
 	if ciphertextWithTag.Len() < tagLen {
 		return .Err(GmError.New(.InvalidCiphertext, "sm4-gcm: ciphertext shorter than ${tagLen}-byte authentication tag"))
 	}
 	let cipher = try Sm4Cipher.New(key)
-	var rk = cipher.rk
+	let rk = cipher.rk
 	// SAFETY: `rk` is a 32-element stack array valid for `Sm4CryptWordsPtr`.
-	let hw = unsafe { Sm4CryptWordsPtr(rk.AsPtr(), Sm4Words{
-		w0: 0u32
-		w1: 0u32
-		w2: 0u32
-		w3: 0u32
-	}) }
+	let hw = unsafe {
+		Sm4CryptWordsPtr(rk.AsPtr(), Sm4Words{
+			w0: 0u32
+			w1: 0u32
+			w2: 0u32
+			w3: 0u32
+		})
+	}
 	let h = Gf128{
-		hi: hw.w0 as U64 << 32 | hw.w1 as U64
-		lo: hw.w2 as U64 << 32 | hw.w3 as U64
+		hi: ((hw.w0 as U64) << 32) | (hw.w1 as U64)
+		lo: ((hw.w2 as U64) << 32) | (hw.w3 as U64)
 	}
 	let j0 = GcmJ0Words(nonce)
 
@@ -440,12 +458,12 @@ pub fun Sm4GcmOpenWithTagLen(key: List[U8], nonce: List[U8], ciphertextWithTag: 
 	// SAFETY: `rk` is a 32-element stack array valid for `Sm4CryptWordsPtr`.
 	let ej0 = unsafe { Sm4CryptWordsPtr(rk.AsPtr(), j0) }
 	let tw = Sm4Words{
-		w0: (s.hi >> 32) as U32 ^ ej0.w0
-		w1: (s.hi & 0xFFFFFFFFu64) as U32 ^ ej0.w1
-		w2: (s.lo >> 32) as U32 ^ ej0.w2
-		w3: (s.lo & 0xFFFFFFFFu64) as U32 ^ ej0.w3
+		w0: ((s.hi >> 32) as U32) ^ ej0.w0
+		w1: ((s.hi & 0xFFFFFFFFu64) as U32) ^ ej0.w1
+		w2: ((s.lo >> 32) as U32) ^ ej0.w2
+		w3: ((s.lo & 0xFFFFFFFFu64) as U32) ^ ej0.w3
 	}
-	var expectedTag: Array[U8, 16] = Array.Zero()
+	let expectedTag: Array[U8, 16] = Array.Zero()
 	// SAFETY: `expectedTag` is a 16-byte stack array valid for `Sm4StoreWordsPtr`.
 	unsafe {
 		Sm4StoreWordsPtr(tw, expectedTag.AsPtr())

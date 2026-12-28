@@ -1,6 +1,3 @@
-import std.crypto
-import std.rand
-
 struct JacPoint {
 	x: U256
 	y: U256
@@ -132,7 +129,8 @@ fun ScalarMultJac(k: U256, base: JacPoint) -> JacPoint {
 			d += 1
 		}
 		let bitLo = nibIdx * 4
-		let nib: U64 = U256BitU64(k, bitLo) | U256BitU64(k, bitLo + 1) << 1 | U256BitU64(k, bitLo + 2) << 2 | U256BitU64(k, bitLo + 3) << 3
+		let nib: U64 = U256BitU64(k, bitLo) | (U256BitU64(k, bitLo + 1) << 1) |
+			(U256BitU64(k, bitLo + 2) << 2) | (U256BitU64(k, bitLo + 3) << 3)
 		// Unconditional masked table selection and point addition on every window;
 		// nib == 0 selects tbl[0] = infinity and JacAdd(acc, infinity) == acc.
 		let q = JacSelectTable(tbl, nib)
@@ -155,7 +153,9 @@ fun ScalarMultAffine(k: U256, x: U256, y: U256) -> AffinePoint {
 /// Returns `true` if `(x, y)` lies on `sm2p256v1` (`0 <= x, y < p` and `y^2 == x^3 + a*x + b (mod p)`).
 pub fun Sm2IsOnCurve(x: U256, y: U256) -> Bool {
 	let p = Sm2CurveP()
-	if x.Cmp(p) >= 0 || y.Cmp(p) >= 0 { return false }
+	if x.Cmp(p) >= 0 || y.Cmp(p) >= 0 {
+		return false
+	}
 	let lhs = FpSqr(y)
 	let x2 = FpSqr(x)
 	let x3 = FpMul(x2, x)
