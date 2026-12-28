@@ -215,17 +215,25 @@ fun GhashUpdateSliceClmul(yIn: Gf128, hLo: U64, hHi: U64, hXor: U64, data: List[
 	var yLo = yIn.lo
 	var yHi = yIn.hi
 	var off: I64 = 0
-	for off + 16 <= dataLen {
-		yHi ^= ReadBeU64(data, off)
-		yLo ^= ReadBeU64(data, off + 8)
-		Sm4GhashMulClmul(var yLo, var yHi, hLo, hHi, hXor)
-		off += 16
+	if dataLen >= 16 {
+		fixed (data) {
+			// SAFETY: `data` is pinned by `fixed`; `dataLen <= data.Len()` and subtraction guard `dataLen - off >= 16` ensures valid 16-byte reads.
+			unsafe {
+				let dp = data.AsPtr()
+				for dataLen - off >= 16 {
+					yHi ^= LoadBeU64Ptr(dp, off)
+					yLo ^= LoadBeU64Ptr(dp, off + 8)
+					Sm4GhashMulClmul(var yLo, var yHi, hLo, hHi, hXor)
+					off += 16
+				}
+			}
+		}
 	}
 	if off < dataLen {
 		var hi: U64 = 0u64
 		var lo: U64 = 0u64
 		var i: I64 = 0
-		for off + i < dataLen {
+		for i < dataLen - off {
 			let b = data[off + i] as U64
 			if i < 8 {
 				hi = hi | (b << ((56 - i * 8) as U64))
@@ -270,7 +278,7 @@ fun Sm4GhashCompute(h: Gf128, aad: List[U8], ctBuf: List[U8], ctLen: I64) -> Gf1
 	Gf128MulTable(Gf128{ hi: y.hi ^ aadBits; lo: y.lo ^ ctBits }, table)
 }
 
-/// 4-block interleaved SM4-GCM GCTR over `data[0..dataLen]` using `core.simd.U8x16` XOR.
+/// 16-block constant-time bitsliced SM4-GCM GCTR over `data[0..dataLen]` using `core.simd.U8x16` XOR.
 fun GcmGctrWordsRange(cipher: Sm4Cipher, j0: Sm4Words, data: List[U8], dataLen: I64, out: List[U8]) {
 	if dataLen == 0 {
 		return
@@ -283,46 +291,45 @@ fun GcmGctrWordsRange(cipher: Sm4Cipher, j0: Sm4Words, data: List[U8], dataLen: 
 		w3: j0.w3 + 1u32
 	}
 	let ks: Array[U8, 16] = Array.Zero()
+	let batch: Array[Sm4Words, 64] = Array.Zero()
 	var off: I64 = 0
-	// SAFETY: Caller guarantees `data.Len() >= dataLen` and `out.Len() >= dataLen`; `ks` is 16 bytes, `rk` has 32 elements; `fixed` pins both buffers.
+	// SAFETY: Caller guarantees `data.Len() >= dataLen` and `out.Len() >= dataLen`; `ks` is 16 bytes, `batch` has 64 entries, `rk` has 32 elements; `fixed` pins both buffers.
 	unsafe {
 		let rkp = rk.AsPtr()
+		let bp = batch.AsPtr()
+		let ksp = ks.AsPtr()
 		fixed (out) {
 			let op = out.AsPtr()
 			fixed (data) {
 				let dp = data.AsPtr()
-				for off + 64 <= dataLen {
-					var b0 = ctr
-					ctr.w3 = ctr.w3 + 1u32
-					var b1 = ctr
-					ctr.w3 = ctr.w3 + 1u32
-					var b2 = ctr
-					ctr.w3 = ctr.w3 + 1u32
-					var b3 = ctr
-					ctr.w3 = ctr.w3 + 1u32
-					Sm4Crypt4BlocksPtr(rkp, &b0, &b1, &b2, &b3)
-					Sm4StoreWordsPtr(b0, ks.AsPtr())
-					Sm4XorBlockSimd(op + off, dp + off, ks.AsPtr())
-					Sm4StoreWordsPtr(b1, ks.AsPtr())
-					Sm4XorBlockSimd(op + off + 16, dp + off + 16, ks.AsPtr())
-					Sm4StoreWordsPtr(b2, ks.AsPtr())
-					Sm4XorBlockSimd(op + off + 32, dp + off + 32, ks.AsPtr())
-					Sm4StoreWordsPtr(b3, ks.AsPtr())
-					Sm4XorBlockSimd(op + off + 48, dp + off + 48, ks.AsPtr())
-					off += 64
+				for dataLen - off >= 1024 {
+					var k: I64 = 0
+					for k < 64 {
+						bp[k] = ctr
+						ctr.w3 = ctr.w3 + 1u32
+						k += 1
+					}
+					Sm4Crypt64BlocksPtr(rkp, bp)
+					k = 0
+					for k < 64 {
+						Sm4StoreWordsPtr(bp[k], ksp)
+						Sm4XorBlockSimd(op + off + k * 16, dp + off + k * 16, ksp)
+						k += 1
+					}
+					off += 1024
 				}
-				for off + 16 <= dataLen {
+				for dataLen - off >= 16 {
 					let w = Sm4CryptWordsPtr(rkp, ctr)
 					ctr.w3 = ctr.w3 + 1u32
-					Sm4StoreWordsPtr(w, ks.AsPtr())
-					Sm4XorBlockSimd(op + off, dp + off, ks.AsPtr())
+					Sm4StoreWordsPtr(w, ksp)
+					Sm4XorBlockSimd(op + off, dp + off, ksp)
 					off += 16
 				}
 				if off < dataLen {
 					let w = Sm4CryptWordsPtr(rkp, ctr)
-					Sm4StoreWordsPtr(w, ks.AsPtr())
+					Sm4StoreWordsPtr(w, ksp)
 					var i: I64 = 0
-					for off + i < dataLen {
+					for i < dataLen - off {
 						op[off + i] = dp[off + i] ^ ks[i]
 						i += 1
 					}

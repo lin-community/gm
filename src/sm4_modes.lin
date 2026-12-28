@@ -1,7 +1,7 @@
-//! GM/T 0002-2012 SM4 ECB, CBC, and CTR modes with 4-block interleaved batching
+//! GM/T 0002-2012 SM4 ECB, CBC, and CTR modes with 16-block constant-time bitsliced batching
 //! and `core.simd.U8x16` block XOR.
 
-/// Encrypts `plaintext` with SM4-ECB using PKCS#7 padding (4-block interleaved batch path).
+/// Encrypts `plaintext` with SM4-ECB using PKCS#7 padding (16-block constant-time bitsliced path).
 pub fun Sm4EcbEncrypt(key: List[U8], plaintext: List[U8]) -> List[U8] ! GmError {
 	let cipher = try Sm4Cipher.New(key)
 	let rk = cipher.rk
@@ -12,26 +12,30 @@ pub fun Sm4EcbEncrypt(key: List[U8], plaintext: List[U8]) -> List[U8] ! GmError 
 	let out = ZeroBytes(outLen)
 	let fullEnd = n - rem
 	var off: I64 = 0
-	// SAFETY: `out` has `outLen >= fullEnd + 16`, `plaintext` has `>= fullEnd`, and `rk` has 32 elements; `fixed` pins both buffers.
+	let batch: Array[Sm4Words, 64] = Array.Zero()
+	// SAFETY: `out` has `outLen >= fullEnd + 16`, `plaintext` has `>= fullEnd`, `batch` has 64 entries, and `rk` has 32 elements; `fixed` pins both buffers.
 	unsafe {
 		let rkp = rk.AsPtr()
+		let bp = batch.AsPtr()
 		fixed (out) {
 			let op = out.AsPtr()
 			fixed (plaintext) {
 				let pp = plaintext.AsPtr()
-				for off + 64 <= fullEnd {
-					var b0 = Sm4LoadWordsPtr(pp + off)
-					var b1 = Sm4LoadWordsPtr(pp + off + 16)
-					var b2 = Sm4LoadWordsPtr(pp + off + 32)
-					var b3 = Sm4LoadWordsPtr(pp + off + 48)
-					Sm4Crypt4BlocksPtr(rkp, &b0, &b1, &b2, &b3)
-					Sm4StoreWordsPtr(b0, op + off)
-					Sm4StoreWordsPtr(b1, op + off + 16)
-					Sm4StoreWordsPtr(b2, op + off + 32)
-					Sm4StoreWordsPtr(b3, op + off + 48)
-					off += 64
+				for fullEnd - off >= 1024 {
+					var k: I64 = 0
+					for k < 64 {
+						bp[k] = Sm4LoadWordsPtr(pp + off + k * 16)
+						k += 1
+					}
+					Sm4Crypt64BlocksPtr(rkp, bp)
+					k = 0
+					for k < 64 {
+						Sm4StoreWordsPtr(bp[k], op + off + k * 16)
+						k += 1
+					}
+					off += 1024
 				}
-				for off < fullEnd {
+				for fullEnd - off >= 16 {
 					let w = Sm4CryptWordsPtr(rkp, Sm4LoadWordsPtr(pp + off))
 					Sm4StoreWordsPtr(w, op + off)
 					off += 16
@@ -54,7 +58,7 @@ pub fun Sm4EcbEncrypt(key: List[U8], plaintext: List[U8]) -> List[U8] ! GmError 
 	.Ok(out)
 }
 
-/// Decrypts SM4-ECB ciphertext and strips PKCS#7 padding (4-block interleaved batch path).
+/// Decrypts SM4-ECB ciphertext and strips PKCS#7 padding (16-block constant-time bitsliced path).
 pub fun Sm4EcbDecrypt(key: List[U8], ciphertext: List[U8]) -> List[U8] ! GmError {
 	let cipher = try Sm4Cipher.New(key)
 	let n = ciphertext.Len()
@@ -64,26 +68,30 @@ pub fun Sm4EcbDecrypt(key: List[U8], ciphertext: List[U8]) -> List[U8] ! GmError
 	let drk = cipher.drk
 	let plainPadded = ZeroBytes(n)
 	var off: I64 = 0
-	// SAFETY: `plainPadded` and `ciphertext` both have length `n` (multiple of 16), and `drk` has 32 elements; `fixed` pins both buffers.
+	let batch: Array[Sm4Words, 64] = Array.Zero()
+	// SAFETY: `plainPadded` and `ciphertext` both have length `n` (multiple of 16), `batch` has 64 entries, and `drk` has 32 elements; `fixed` pins both buffers.
 	unsafe {
 		let drkp = drk.AsPtr()
+		let bp = batch.AsPtr()
 		fixed (plainPadded) {
 			let op = plainPadded.AsPtr()
 			fixed (ciphertext) {
 				let cp = ciphertext.AsPtr()
-				for off + 64 <= n {
-					var b0 = Sm4LoadWordsPtr(cp + off)
-					var b1 = Sm4LoadWordsPtr(cp + off + 16)
-					var b2 = Sm4LoadWordsPtr(cp + off + 32)
-					var b3 = Sm4LoadWordsPtr(cp + off + 48)
-					Sm4Crypt4BlocksPtr(drkp, &b0, &b1, &b2, &b3)
-					Sm4StoreWordsPtr(b0, op + off)
-					Sm4StoreWordsPtr(b1, op + off + 16)
-					Sm4StoreWordsPtr(b2, op + off + 32)
-					Sm4StoreWordsPtr(b3, op + off + 48)
-					off += 64
+				for n - off >= 1024 {
+					var k: I64 = 0
+					for k < 64 {
+						bp[k] = Sm4LoadWordsPtr(cp + off + k * 16)
+						k += 1
+					}
+					Sm4Crypt64BlocksPtr(drkp, bp)
+					k = 0
+					for k < 64 {
+						Sm4StoreWordsPtr(bp[k], op + off + k * 16)
+						k += 1
+					}
+					off += 1024
 				}
-				for off < n {
+				for n - off >= 16 {
 					let w = Sm4CryptWordsPtr(drkp, Sm4LoadWordsPtr(cp + off))
 					Sm4StoreWordsPtr(w, op + off)
 					off += 16
@@ -111,6 +119,7 @@ pub fun Sm4CbcEncrypt(key: List[U8], iv: List[U8], plaintext: List[U8]) -> List[
 	}
 	let xored: Array[U8, 16] = Array.Zero()
 	var off: I64 = 0
+	let padLen = padded.Len()
 	// SAFETY: `padded` and `out` have identical length (multiple of 16), `prev`/`xored` are 16 bytes, `rk` has 32 elements; `fixed` pins buffers.
 	unsafe {
 		let rkp = rk.AsPtr()
@@ -118,7 +127,7 @@ pub fun Sm4CbcEncrypt(key: List[U8], iv: List[U8], plaintext: List[U8]) -> List[
 			let op = out.AsPtr()
 			fixed (padded) {
 				let pp = padded.AsPtr()
-				for off < padded.Len() {
+				for padLen - off >= 16 {
 					Sm4XorBlockSimd(xored.AsPtr(), pp + off, prev.AsPtr())
 					let w = Sm4CryptWordsPtr(rkp, Sm4LoadWordsPtr(xored.AsPtr()))
 					Sm4StoreWordsPtr(w, op + off)
@@ -158,7 +167,7 @@ pub fun Sm4CbcDecrypt(key: List[U8], iv: List[U8], ciphertext: List[U8]) -> List
 			let op = plainPadded.AsPtr()
 			fixed (ciphertext) {
 				let cp = ciphertext.AsPtr()
-				for off < n {
+				for n - off >= 16 {
 					let w = Sm4CryptWordsPtr(drkp, Sm4LoadWordsPtr(cp + off))
 					Sm4StoreWordsPtr(w, dec.AsPtr())
 					Sm4XorBlockSimd(op + off, dec.AsPtr(), prev.AsPtr())
@@ -189,7 +198,7 @@ fun IncrementBe128Words(var ctr: Sm4Words) -> Sm4Words {
 	ctr
 }
 
-/// Encrypts or decrypts `data` with SM4-CTR using a 16-byte initial counter `iv` (4-block interleaved batch path).
+/// Encrypts or decrypts `data` with SM4-CTR using a 16-byte initial counter `iv` (16-block constant-time bitsliced path).
 pub fun Sm4CtrCrypt(key: List[U8], iv: List[U8], data: List[U8]) -> List[U8] ! GmError {
 	if iv.Len() != 16 {
 		return .Err(GmError.New(.InvalidInput, "sm4-ctr: iv must be 16 bytes"))
@@ -208,46 +217,45 @@ pub fun Sm4CtrCrypt(key: List[U8], iv: List[U8], data: List[U8]) -> List[U8] ! G
 		w3: ReadBeU32(iv, 12)
 	}
 	let ks: Array[U8, 16] = Array.Zero()
+	let batch: Array[Sm4Words, 64] = Array.Zero()
 	var off: I64 = 0
-	// SAFETY: `out` and `data` both have length `n`, `ks` is 16 bytes, `rk` has 32 elements; `fixed` pins both buffers.
+	// SAFETY: `out` and `data` both have length `n`, `ks` is 16 bytes, `batch` has 64 entries, `rk` has 32 elements; `fixed` pins both buffers.
 	unsafe {
 		let rkp = rk.AsPtr()
+		let bp = batch.AsPtr()
+		let ksp = ks.AsPtr()
 		fixed (out) {
 			let op = out.AsPtr()
 			fixed (data) {
 				let dp = data.AsPtr()
-				for off + 64 <= n {
-					var b0 = ctr
-					ctr = IncrementBe128Words(var ctr)
-					var b1 = ctr
-					ctr = IncrementBe128Words(var ctr)
-					var b2 = ctr
-					ctr = IncrementBe128Words(var ctr)
-					var b3 = ctr
-					ctr = IncrementBe128Words(var ctr)
-					Sm4Crypt4BlocksPtr(rkp, &b0, &b1, &b2, &b3)
-					Sm4StoreWordsPtr(b0, ks.AsPtr())
-					Sm4XorBlockSimd(op + off, dp + off, ks.AsPtr())
-					Sm4StoreWordsPtr(b1, ks.AsPtr())
-					Sm4XorBlockSimd(op + off + 16, dp + off + 16, ks.AsPtr())
-					Sm4StoreWordsPtr(b2, ks.AsPtr())
-					Sm4XorBlockSimd(op + off + 32, dp + off + 32, ks.AsPtr())
-					Sm4StoreWordsPtr(b3, ks.AsPtr())
-					Sm4XorBlockSimd(op + off + 48, dp + off + 48, ks.AsPtr())
-					off += 64
+				for n - off >= 1024 {
+					var k: I64 = 0
+					for k < 64 {
+						bp[k] = ctr
+						ctr = IncrementBe128Words(var ctr)
+						k += 1
+					}
+					Sm4Crypt64BlocksPtr(rkp, bp)
+					k = 0
+					for k < 64 {
+						Sm4StoreWordsPtr(bp[k], ksp)
+						Sm4XorBlockSimd(op + off + k * 16, dp + off + k * 16, ksp)
+						k += 1
+					}
+					off += 1024
 				}
-				for off + 16 <= n {
+				for n - off >= 16 {
 					let w = Sm4CryptWordsPtr(rkp, ctr)
 					ctr = IncrementBe128Words(var ctr)
-					Sm4StoreWordsPtr(w, ks.AsPtr())
-					Sm4XorBlockSimd(op + off, dp + off, ks.AsPtr())
+					Sm4StoreWordsPtr(w, ksp)
+					Sm4XorBlockSimd(op + off, dp + off, ksp)
 					off += 16
 				}
 				if off < n {
 					let w = Sm4CryptWordsPtr(rkp, ctr)
-					Sm4StoreWordsPtr(w, ks.AsPtr())
+					Sm4StoreWordsPtr(w, ksp)
 					var i: I64 = 0
-					for off + i < n {
+					for i < n - off {
 						op[off + i] = dp[off + i] ^ ks[i]
 						i += 1
 					}

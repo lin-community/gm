@@ -1,4 +1,4 @@
-pub fun ComputeZA(userId: List[U8], pubKey: Sm2PublicKey) -> List[U8] ! GmError {
+fun ComputeZAArray(userId: List[U8], pubKey: Sm2PublicKey) -> Array[U8, 32] ! GmError {
 	if !pubKey.IsValid() {
 		return .Err(GmError.New(.InvalidKey, "sm2: invalid public key"))
 	}
@@ -8,24 +8,47 @@ pub fun ComputeZA(userId: List[U8], pubKey: Sm2PublicKey) -> List[U8] ! GmError 
 	}
 
 	var h = Sm3Hasher.New()
-	let entl: List[U8] = [((bitLen >> 8) & 0xFF) as U8, (bitLen & 0xFF) as U8]
-	h.Write(entl)
-	h.Write(userId)
-	h.Write(Sm2CurveA().ToBeBytes())
-	h.Write(Sm2CurveB().ToBeBytes())
-	h.Write(Sm2CurveGx().ToBeBytes())
-	h.Write(Sm2CurveGy().ToBeBytes())
-	h.Write(pubKey.x.ToBeBytes())
-	h.Write(pubKey.y.ToBeBytes())
-	.Ok(h.Finalize())
+	let entl: Array[U8, 2] = [((bitLen >> 8) & 0xFF) as U8, (bitLen & 0xFF) as U8]
+	h.WriteSlice(entl.AsSlice())
+	h.WriteSlice(userId.AsSlice())
+	let ab = Sm2CurveA().ToBeBytesArray()
+	let bb = Sm2CurveB().ToBeBytesArray()
+	let gxb = Sm2CurveGx().ToBeBytesArray()
+	let gyb = Sm2CurveGy().ToBeBytesArray()
+	let pxb = pubKey.x.ToBeBytesArray()
+	let pyb = pubKey.y.ToBeBytesArray()
+	h.WriteSlice(ab.AsSlice())
+	h.WriteSlice(bb.AsSlice())
+	h.WriteSlice(gxb.AsSlice())
+	h.WriteSlice(gyb.AsSlice())
+	h.WriteSlice(pxb.AsSlice())
+	h.WriteSlice(pyb.AsSlice())
+	.Ok(h.FinalizeArray())
+}
+
+pub fun ComputeZA(userId: List[U8], pubKey: Sm2PublicKey) -> List[U8] ! GmError {
+	let arr = try ComputeZAArray(userId, pubKey)
+	let out = List[U8].WithCapacity(32)
+	out.AppendSlice(arr.AsSlice())
+	.Ok(out)
 }
 
 fun Sm2DigestMessage(userId: List[U8], pubKey: Sm2PublicKey, msg: List[U8]) -> U256 ! GmError {
-	let za = try ComputeZA(userId, pubKey)
+	let za = try ComputeZAArray(userId, pubKey)
 	var h = Sm3Hasher.New()
-	h.Write(za)
-	h.Write(msg)
-	U256.FromBeBytes(h.Finalize())
+	h.WriteSlice(za.AsSlice())
+	h.WriteSlice(msg.AsSlice())
+	let digest = h.FinalizeArray()
+	// SAFETY: `digest` is a fixed 32-byte stack array; all 4 8-byte reads are within `0..32`.
+	unsafe {
+		let dp = digest.AsPtr()
+		.Ok(U256{
+			w3: LoadBeU64Ptr(dp, 0)
+			w2: LoadBeU64Ptr(dp, 8)
+			w1: LoadBeU64Ptr(dp, 16)
+			w0: LoadBeU64Ptr(dp, 24)
+		})
+	}
 }
 
 fun Sm2SignCore(privKey: Sm2PrivateKey, e: U256, var k: U256) -> Sm2Signature ! GmError {
@@ -115,26 +138,8 @@ pub fun Sm2Verify(pubKey: Sm2PublicKey, userId: List[U8], msg: List[U8], sig: Sm
 		return false
 	}
 
-	// Interleaved Shamir double-scalar multiplication: acc = [s]G + [t]P (saves 256 point doublings)
-	let gJac = JacFromAffine(Sm2CurveGx(), Sm2CurveGy())
-	let pJac = JacFromAffine(pubKey.x, pubKey.y)
-	let gPlusP = JacAdd(gJac, pJac)
-	var acc = JacInfinity()
-	var bit: I64 = 255
-	for bit >= 0 {
-		acc = JacDouble(acc)
-		let bs = sig.s.GetBit(bit)
-		let bt = t.GetBit(bit)
-		if bs && bt {
-			acc = JacAdd(acc, gPlusP)
-		} else if bs {
-			acc = JacAdd(acc, gJac)
-		} else if bt {
-			acc = JacAdd(acc, pJac)
-		}
-		bit -= 1
-	}
-	let sum = JacToAffine(acc)
+	// wNAF-4 Shamir double-scalar multiplication: sum = [s]G + [t]P (zero heap allocations)
+	let sum = Sm2ShamirMultAffine(sig.s, t, pubKey.x, pubKey.y)
 	if sum.infinity {
 		return false
 	}

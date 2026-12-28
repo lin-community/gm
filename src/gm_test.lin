@@ -1486,3 +1486,127 @@ fun TestSm4BatchAndClmulGhashParity(t: ^testing.Test) {
 		t.Assert(ConstantTimeEqual(opened, pt), "SM4-GCM round-trip mismatch for sz=${sz}")
 	}
 }
+
+@Test
+fun TestSm4Bitslice64BlockAndSm2CombEdgeScalars(t: ^testing.Test) {
+	// Verify 64-block (1024B) constant-time bitsliced SM4 boundary parity against single-block reference.
+	let key = MustHex(t, "0123456789abcdeffedcba9876543210")
+	let iv = MustHex(t, "000102030405060708090a0b0c0d0e0f")
+	let nonce = MustHex(t, "00001234567800000000abcd")
+	let cipher = match Sm4Cipher.New(key) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	let sizes: List[I64] = [0, 1, 15, 16, 17, 255, 256, 1023, 1024, 1025, 2048, 2065]
+	for sz in sizes {
+		let pt = List[U8].WithCapacity(sz)
+		var i: I64 = 0
+		for i < sz {
+			pt.Push((i * 37 + 11 & 0xFF) as U8)
+			i += 1
+		}
+		let ecbCt = match Sm4EcbEncrypt(key, pt) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e.ToString())
+				return
+			}
+		}
+		let padded = match Pkcs7Pad(pt, 16) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e.ToString())
+				return
+			}
+		}
+		let refEcb = List[U8].WithCapacity(padded.Len())
+		var off: I64 = 0
+		for off < padded.Len() {
+			let blk = match cipher.EncryptBlock(SliceBytes(padded, off, off + 16)) {
+				.Ok(b) => b
+				.Err(e) => {
+					t.Fail(e.ToString())
+					return
+				}
+			}
+			refEcb.AppendSlice(blk.AsSlice())
+			off += 16
+		}
+		t.Assert(ConstantTimeEqual(ecbCt, refEcb), "SM4-ECB 64-block bitslice mismatch at sz=${sz}")
+		let ecbPt = match Sm4EcbDecrypt(key, ecbCt) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e.ToString())
+				return
+			}
+		}
+		t.Assert(ConstantTimeEqual(ecbPt, pt), "SM4-ECB decrypt mismatch at sz=${sz}")
+
+		let ctrCt = match Sm4CtrCrypt(key, iv, pt) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e.ToString())
+				return
+			}
+		}
+		let ctrPt = match Sm4CtrCrypt(key, iv, ctrCt) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e.ToString())
+				return
+			}
+		}
+		t.Assert(ConstantTimeEqual(ctrPt, pt), "SM4-CTR 64-block round-trip mismatch at sz=${sz}")
+
+		let aad = RepeatByte(0x3c as U8, sz % 33)
+		let sealed = match Sm4GcmSeal(key, nonce, pt, aad) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e.ToString())
+				return
+			}
+		}
+		let opened = match Sm4GcmOpen(key, nonce, sealed, aad) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e.ToString())
+				return
+			}
+		}
+		t.Assert(ConstantTimeEqual(opened, pt), "SM4-GCM 64-block round-trip mismatch at sz=${sz}")
+		// Tamper last byte (tag) and ensure Open rejects
+		let tampered = SliceBytes(sealed, 0, sealed.Len())
+		tampered.Set(tampered.Len() - 1, tampered[tampered.Len() - 1] ^ 0x01u8)
+		match Sm4GcmOpen(key, nonce, tampered, aad) {
+			.Ok(_) => t.Fail("tampered SM4-GCM tag must fail at sz=${sz}")
+			.Err(_) => {}
+		}
+	}
+
+	// Verify SM2 signed 4-bit Comb matches arbitrary-point ScalarMultJac across edge scalars including n-1.
+	let gJac = JacFromAffine(Sm2CurveGx(), Sm2CurveGy())
+	let n = Sm2CurveN()
+	let edgeScalars: List[U256] = [
+		U256.One(),
+		U256.FromWordsBe(0u64, 0u64, 0u64, 2u64),
+		U256.FromWordsBe(0u64, 0u64, 0u64, 7u64),
+		U256.FromWordsBe(0u64, 0u64, 0u64, 8u64),
+		U256.FromWordsBe(0u64, 0u64, 0u64, 15u64),
+		U256.FromWordsBe(0u64, 0u64, 0u64, 16u64),
+		U256SubRaw(n, U256.FromWordsBe(0u64, 0u64, 0u64, 2u64)).val,
+		U256SubRaw(n, U256.One()).val,
+	]
+	for k in edgeScalars {
+		let aComb = ScalarBaseMultAffine(k)
+		let aGen = JacToAffine(ScalarMultJac(k, gJac))
+		t.Assert(!aComb.infinity && !aGen.infinity, "edge scalar must not yield infinity")
+		t.Assert(aComb.x.Eq(aGen.x) && aComb.y.Eq(aGen.y), "SM2 Comb vs ScalarMultJac mismatch")
+		t.Assert(Sm2IsOnCurve(aComb.x, aComb.y), "SM2 Comb result must lie on curve")
+	}
+	// [n-1]G must equal -G = (Gx, p - Gy)
+	let nm1G = ScalarBaseMultAffine(U256SubRaw(n, U256.One()).val)
+	t.Assert(nm1G.x.Eq(Sm2CurveGx()) && nm1G.y.Eq(FpNeg(Sm2CurveGy())), "[n-1]G must equal -G")
+}
