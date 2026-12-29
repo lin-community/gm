@@ -2,6 +2,7 @@
 
 import core.cpu
 import core.simd
+import std.crypto
 
 struct Gf128 {
 	hi: U64
@@ -383,7 +384,10 @@ pub fun Sm4GcmSealWithTagLen(
 ) -> List[U8] ! GmError {
 	try Sm4GcmValidateNonce(nonce)
 	try Sm4GcmValidateTagLen(tagLen)
-	let cipher = try Sm4Cipher.New(key)
+	var cipher = try Sm4Cipher.New(key)
+	defer {
+		cipher.Zeroize()
+	}
 	let rk = cipher.rk
 	// SAFETY: `rk` is a 32-element stack array valid for `Sm4CryptWordsPtr`.
 	let hw = unsafe {
@@ -443,7 +447,10 @@ pub fun Sm4GcmOpenWithTagLen(
 	if ciphertextWithTag.Len() < tagLen {
 		return .Err(GmError.New(.InvalidCiphertext, "sm4-gcm: ciphertext shorter than ${tagLen}-byte authentication tag"))
 	}
-	let cipher = try Sm4Cipher.New(key)
+	var cipher = try Sm4Cipher.New(key)
+	defer {
+		cipher.Zeroize()
+	}
 	let rk = cipher.rk
 	// SAFETY: `rk` is a 32-element stack array valid for `Sm4CryptWordsPtr`.
 	let hw = unsafe {
@@ -481,6 +488,7 @@ pub fun Sm4GcmOpenWithTagLen(
 		diff |= expectedTag[i] ^ ciphertextWithTag[ctLen + i]
 		i += 1
 	}
+	crypto.Zeroize(expectedTag.AsSlice())
 	if diff != 0u8 {
 		return .Err(GmError.New(.AuthFailed, "sm4-gcm: authentication tag mismatch"))
 	}

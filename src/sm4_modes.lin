@@ -1,9 +1,14 @@
 //! GM/T 0002-2012 SM4 ECB, CBC, and CTR modes with 16-block constant-time bitsliced batching
 //! and `core.simd.U8x16` block XOR.
 
+import std.crypto
+
 /// Encrypts `plaintext` with SM4-ECB using PKCS#7 padding (16-block constant-time bitsliced path).
 pub fun Sm4EcbEncrypt(key: List[U8], plaintext: List[U8]) -> List[U8] ! GmError {
-	let cipher = try Sm4Cipher.New(key)
+	var cipher = try Sm4Cipher.New(key)
+	defer {
+		cipher.Zeroize()
+	}
 	let rk = cipher.rk
 	let n = plaintext.Len()
 	let rem = n % 16
@@ -53,6 +58,7 @@ pub fun Sm4EcbEncrypt(key: List[U8], plaintext: List[U8]) -> List[U8] ! GmError 
 			}
 			let tw = Sm4CryptWordsPtr(rkp, Sm4LoadWordsPtr(tail.AsPtr()))
 			Sm4StoreWordsPtr(tw, op + fullEnd)
+			crypto.Zeroize(tail.AsSlice())
 		}
 	}
 	.Ok(out)
@@ -60,7 +66,10 @@ pub fun Sm4EcbEncrypt(key: List[U8], plaintext: List[U8]) -> List[U8] ! GmError 
 
 /// Decrypts SM4-ECB ciphertext and strips PKCS#7 padding (16-block constant-time bitsliced path).
 pub fun Sm4EcbDecrypt(key: List[U8], ciphertext: List[U8]) -> List[U8] ! GmError {
-	let cipher = try Sm4Cipher.New(key)
+	var cipher = try Sm4Cipher.New(key)
+	defer {
+		cipher.Zeroize()
+	}
 	let n = ciphertext.Len()
 	if n == 0 || n % 16 != 0 {
 		return .Err(GmError.New(.InvalidCiphertext, "sm4-ecb: ciphertext length must be a positive multiple of 16"))
@@ -99,7 +108,9 @@ pub fun Sm4EcbDecrypt(key: List[U8], ciphertext: List[U8]) -> List[U8] ! GmError
 			}
 		}
 	}
-	Pkcs7Unpad(plainPadded, 16)
+	let res = Pkcs7Unpad(plainPadded, 16)
+	ZeroizeSensitiveBytes(plainPadded)
+	res
 }
 
 /// Encrypts `plaintext` with SM4-CBC using a 16-byte `iv` and PKCS#7 padding.
@@ -107,8 +118,14 @@ pub fun Sm4CbcEncrypt(key: List[U8], iv: List[U8], plaintext: List[U8]) -> List[
 	if iv.Len() != 16 {
 		return .Err(GmError.New(.InvalidInput, "sm4-cbc: iv must be 16 bytes"))
 	}
-	let cipher = try Sm4Cipher.New(key)
+	var cipher = try Sm4Cipher.New(key)
+	defer {
+		cipher.Zeroize()
+	}
 	let padded = try Pkcs7Pad(plaintext, 16)
+	defer {
+		ZeroizeSensitiveBytes(padded)
+	}
 	let out = ZeroBytes(padded.Len())
 	let rk = cipher.rk
 	var prev: Array[U8, 16] = Array.Zero()
@@ -149,7 +166,10 @@ pub fun Sm4CbcDecrypt(key: List[U8], iv: List[U8], ciphertext: List[U8]) -> List
 	if n == 0 || n % 16 != 0 {
 		return .Err(GmError.New(.InvalidCiphertext, "sm4-cbc: ciphertext length must be a positive multiple of 16"))
 	}
-	let cipher = try Sm4Cipher.New(key)
+	var cipher = try Sm4Cipher.New(key)
+	defer {
+		cipher.Zeroize()
+	}
 	let plainPadded = ZeroBytes(n)
 	let drk = cipher.drk
 	var prev: Array[U8, 16] = Array.Zero()
@@ -181,7 +201,9 @@ pub fun Sm4CbcDecrypt(key: List[U8], iv: List[U8], ciphertext: List[U8]) -> List
 			}
 		}
 	}
-	Pkcs7Unpad(plainPadded, 16)
+	let res = Pkcs7Unpad(plainPadded, 16)
+	ZeroizeSensitiveBytes(plainPadded)
+	res
 }
 
 fun IncrementBe128Words(var ctr: Sm4Words) -> Sm4Words {
@@ -203,7 +225,10 @@ pub fun Sm4CtrCrypt(key: List[U8], iv: List[U8], data: List[U8]) -> List[U8] ! G
 	if iv.Len() != 16 {
 		return .Err(GmError.New(.InvalidInput, "sm4-ctr: iv must be 16 bytes"))
 	}
-	let cipher = try Sm4Cipher.New(key)
+	var cipher = try Sm4Cipher.New(key)
+	defer {
+		cipher.Zeroize()
+	}
 	let n = data.Len()
 	let out = ZeroBytes(n)
 	if n == 0 {
@@ -262,6 +287,7 @@ pub fun Sm4CtrCrypt(key: List[U8], iv: List[U8], data: List[U8]) -> List[U8] ! G
 				}
 			}
 		}
+		crypto.Zeroize(ks.AsSlice())
 	}
 	.Ok(out)
 }

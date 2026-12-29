@@ -187,12 +187,13 @@ def Sm2PrivateKey {
 		self.pubKey
 	}
 
-	/// Overwrites the private scalar and stored public key coordinates in place with zeros.
-
+	/// Overwrites the private scalar and stored public key coordinates in place with zeros using volatile stores.
 	@Inline(false)
+	@NoGC
 	pub fun Zeroize(var self) {
-		self.d = U256.Zero()
-		self.pubKey = Sm2PublicKey{ x: U256.Zero(); y: U256.Zero() }
+		self.d.Zeroize()
+		self.pubKey.x.Zeroize()
+		self.pubKey.y.Zeroize()
 	}
 
 	/// Signs `msg` with `userId` and an explicit 32-byte ephemeral scalar `kBytes` (for KAT testing).

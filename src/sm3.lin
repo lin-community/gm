@@ -208,8 +208,26 @@ def Sm3Hasher {
 		self.v5 = 0x163138AA as U32
 		self.v6 = 0xE38DEE4D as U32
 		self.v7 = 0xB0FB0E4E as U32
+		crypto.Zeroize(self.buf.AsSlice())
 		self.bufLen = 0
 		self.totalBytes = 0 as U64
+	}
+
+	/// Securely overwrites internal state words and block buffer with zeros.
+	@Inline(false)
+	@NoGC
+	pub fun Zeroize(var self) {
+		self.v0 = 0u32
+		self.v1 = 0u32
+		self.v2 = 0u32
+		self.v3 = 0u32
+		self.v4 = 0u32
+		self.v5 = 0u32
+		self.v6 = 0u32
+		self.v7 = 0u32
+		crypto.Zeroize(self.buf.AsSlice())
+		self.bufLen = 0
+		self.totalBytes = 0u64
 	}
 
 	/// Returns a deep copy of this hasher's streaming state.
@@ -485,6 +503,9 @@ fun HmacSm3KeyFromSlice(key: Slice[U8]) -> HmacSm3Key {
 	var outerBase = Sm3Hasher.New()
 	outerBase.CompressArrayBlock(opad)
 	outerBase.totalBytes = 64u64
+	crypto.Zeroize(kBlock.AsSlice())
+	crypto.Zeroize(ipad.AsSlice())
+	crypto.Zeroize(opad.AsSlice())
 	HmacSm3Key{ innerBase: innerBase; outerBase: outerBase }
 }
 
@@ -494,13 +515,23 @@ fun HmacSm3KeyNew(key: List[U8]) -> HmacSm3Key {
 
 def HmacSm3Key {
 	@NoGC
+	fun Zeroize(var self) {
+		self.innerBase.Zeroize()
+		self.outerBase.Zeroize()
+	}
+
+	@NoGC
 	fun MacArray(self, msg: Slice[U8]) -> Array[U8, 32] {
 		var inner = self.innerBase.Clone()
 		inner.WriteSlice(msg)
 		let innerDigest = inner.FinalizeArray()
+		inner.Zeroize()
 		var outer = self.outerBase.Clone()
 		outer.WriteSlice(innerDigest.AsSlice())
-		outer.FinalizeArray()
+		let out = outer.FinalizeArray()
+		outer.Zeroize()
+		crypto.Zeroize(innerDigest.AsSlice())
+		out
 	}
 
 	fun Mac(self, msg: List[U8]) -> List[U8] {
@@ -513,22 +544,33 @@ def HmacSm3Key {
 
 /// Computes the RFC 2104 HMAC-SM3 authentication tag (32 bytes).
 pub fun HmacSm3(key: List[U8], msg: List[U8]) -> List[U8] {
-	let ctx = HmacSm3KeyNew(key)
+	var ctx = HmacSm3KeyNew(key)
+	defer {
+		ctx.Zeroize()
+	}
 	ctx.Mac(msg)
 }
 
 /// Computes the RFC 2104 HMAC-SM3 tag as a 64-character lowercase hex string.
 pub fun HmacSm3Hex(key: List[U8], msg: List[U8]) -> String {
-	let ctx = HmacSm3KeyNew(key)
+	var ctx = HmacSm3KeyNew(key)
+	defer {
+		ctx.Zeroize()
+	}
 	let arr = ctx.MacArray(msg.AsSlice())
 	encoding.HexEncode(arr.AsSlice())
 }
 
 /// Verifies an HMAC-SM3 tag in constant time.
 pub fun VerifyHmacSm3(key: List[U8], msg: List[U8], expectedTag: List[U8]) -> Bool {
-	let ctx = HmacSm3KeyNew(key)
+	var ctx = HmacSm3KeyNew(key)
+	defer {
+		ctx.Zeroize()
+	}
 	let actual = ctx.MacArray(msg.AsSlice())
-	crypto.ConstantTimeEq(actual.AsSlice(), expectedTag.AsSlice())
+	let ok = crypto.ConstantTimeEq(actual.AsSlice(), expectedTag.AsSlice())
+	crypto.Zeroize(actual.AsSlice())
+	ok
 }
 
 /// Derives `dkLen` bytes via RFC 8018 PBKDF2-HMAC-SM3.
@@ -549,7 +591,10 @@ pub fun Pbkdf2Sm3(password: List[U8], salt: List[U8], iterations: I64, dkLen: I6
 		return .Err(GmError.New(.InvalidInput, "pbkdf2-sm3: derived key too long"))
 	}
 
-	let keyCtx = HmacSm3KeyNew(password)
+	var keyCtx = HmacSm3KeyNew(password)
+	defer {
+		keyCtx.Zeroize()
+	}
 	let saltBlock = List[U8].WithCapacity(salt.Len() + 4)
 	saltBlock.AppendSlice(salt.AsSlice())
 	PushBeU32(saltBlock, 0u32)
@@ -582,6 +627,8 @@ pub fun Pbkdf2Sm3(password: List[U8], salt: List[U8], iterations: I64, dkLen: I6
 			out.Push(acc[j])
 			j += 1
 		}
+		crypto.Zeroize(u.AsSlice())
+		crypto.Zeroize(acc.AsSlice())
 		blockIdx += 1
 	}
 	.Ok(out)
@@ -591,7 +638,10 @@ pub fun Pbkdf2Sm3(password: List[U8], salt: List[U8], iterations: I64, dkLen: I6
 pub fun HkdfExtractSm3(salt: List[U8], ikm: List[U8]) -> List[U8] {
 	if salt.Len() == 0 {
 		let zeroSalt: Array[U8, 32] = Array.Zero()
-		let ctx = HmacSm3KeyFromSlice(zeroSalt.AsSlice())
+		var ctx = HmacSm3KeyFromSlice(zeroSalt.AsSlice())
+		defer {
+			ctx.Zeroize()
+		}
 		return ctx.Mac(ikm)
 	}
 	HmacSm3(salt, ikm)
@@ -613,7 +663,10 @@ pub fun HkdfExpandSm3(prk: List[U8], info: List[U8], length: I64) -> List[U8] ! 
 		return .Ok(okm)
 	}
 
-	let keyCtx = HmacSm3KeyNew(prk)
+	var keyCtx = HmacSm3KeyNew(prk)
+	defer {
+		keyCtx.Zeroize()
+	}
 	let n = (length + 31) / 32
 	var prev: Array[U8, 32] = Array.Zero()
 	var hasPrev = false
@@ -627,9 +680,12 @@ pub fun HkdfExpandSm3(prk: List[U8], info: List[U8], length: I64) -> List[U8] ! 
 		let cByte: Array[U8, 1] = [counter as U8]
 		inner.WriteSlice(cByte.AsSlice())
 		let innerDigest = inner.FinalizeArray()
+		inner.Zeroize()
 		var outer = keyCtx.outerBase.Clone()
 		outer.WriteSlice(innerDigest.AsSlice())
 		prev = outer.FinalizeArray()
+		outer.Zeroize()
+		crypto.Zeroize(innerDigest.AsSlice())
 		hasPrev = true
 		let rem = length - okm.Len()
 		let take = if rem < 32 { rem } else { 32 }
@@ -640,11 +696,15 @@ pub fun HkdfExpandSm3(prk: List[U8], info: List[U8], length: I64) -> List[U8] ! 
 		}
 		counter += 1
 	}
+	crypto.Zeroize(prev.AsSlice())
 	.Ok(okm)
 }
 
 /// Derives `length` bytes of output keying material via RFC 5869 HKDF-SM3.
 pub fun HkdfSm3(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -> List[U8] ! GmError {
 	let prk = HkdfExtractSm3(salt, ikm)
+	defer {
+		ZeroizeSensitiveBytes(prk)
+	}
 	HkdfExpandSm3(prk, info, length)
 }

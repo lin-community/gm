@@ -415,6 +415,7 @@ pub fun Sm2Decrypt(privKey: Sm2PrivateKey, ciphertext: List[U8], mode: Sm2Cipher
 	let u = h.Finalize()
 
 	if !ConstantTimeEqual(u, c3) {
+		ZeroizeSensitiveBytes(plain)
 		return .Err(GmError.New(.AuthFailed, "sm2: ciphertext integrity check failed"))
 	}
 	.Ok(plain)

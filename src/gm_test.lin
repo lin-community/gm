@@ -1610,3 +1610,84 @@ fun TestSm4Bitslice64BlockAndSm2CombEdgeScalars(t: ^testing.Test) {
 	let nm1G = ScalarBaseMultAffine(U256SubRaw(n, U256.One()).val)
 	t.Assert(nm1G.x.Eq(Sm2CurveGx()) && nm1G.y.Eq(FpNeg(Sm2CurveGy())), "[n-1]G must equal -G")
 }
+
+@Test
+fun TestSm2AdversarialPointSignatureRejectionAndCipherZeroize(t: ^testing.Test) {
+	let dBytes = MustHex(t, "3945208f7b2144b13f36e38ac6d39f95889393692860b51a42fb81ef4df7c5b8")
+	let priv = t.AssertOk(Sm2PrivateKey.FromBytes(dBytes))
+	let pubKey = priv.PublicKey()
+	let uid = Sm2DefaultUserId()
+	let msg = StringToBytes("message digest")
+	let n = Sm2CurveN()
+	let nMinus1 = U256SubRaw(n, U256.One()).val
+
+	// 1. Point-at-infinity and off-curve public key rejections
+	let infKey = Sm2PublicKey{ x: U256.Zero(); y: U256.Zero() }
+	let offCurveKey = Sm2PublicKey{ x: U256.One(); y: U256.One() }
+	t.Assert(!infKey.IsValid(), "point (0,0) must not be valid on sm2p256v1")
+	t.Assert(!offCurveKey.IsValid(), "off-curve (1,1) must not be valid")
+	_ = t.AssertErr(Sm2PublicKey.FromBytes([0x00u8]))
+	let zeroUncomp = List[U8].WithCapacity(65)
+	zeroUncomp.Push(0x04u8)
+	var zi: I64 = 0
+	for zi < 64 {
+		zeroUncomp.Push(0u8)
+		zi += 1
+	}
+	_ = t.AssertErr(Sm2PublicKey.FromBytes(zeroUncomp))
+	_ = t.AssertErr(ComputeZA(uid, infKey))
+	_ = t.AssertErr(ComputeZA(uid, offCurveKey))
+	_ = t.AssertErr(Sm2Encrypt(infKey, msg, .C1C3C2))
+	_ = t.AssertErr(Sm2Encrypt(offCurveKey, msg, .C1C3C2))
+
+	// 2. Degenerate / forged SM2 signatures: r == 0, s == 0, r == n, s == n, r + s == n (t == 0)
+	let one = U256.One()
+	t.Assert(!Sm2Verify(pubKey, uid, msg, Sm2Signature{ r: U256.Zero(); s: one }), "zero r rejected")
+	t.Assert(!Sm2Verify(pubKey, uid, msg, Sm2Signature{ r: one; s: U256.Zero() }), "zero s rejected")
+	t.Assert(!Sm2Verify(pubKey, uid, msg, Sm2Signature{ r: n; s: one }), "r == n rejected")
+	t.Assert(!Sm2Verify(pubKey, uid, msg, Sm2Signature{ r: one; s: n }), "s == n rejected")
+	t.Assert(!Sm2Verify(pubKey, uid, msg, Sm2Signature{ r: one; s: nMinus1 }), "r + s == n (t == 0) rejected")
+	t.Assert(!Sm2Verify(infKey, uid, msg, Sm2Signature{ r: one; s: one }), "infinity pubkey rejected")
+	t.Assert(!Sm2Verify(offCurveKey, uid, msg, Sm2Signature{ r: one; s: one }), "off-curve pubkey rejected")
+
+	// Raw & DER signature codecs must reject zero-r / zero-s / >= n
+	let zeroRaw = RepeatByte(0u8, 64)
+	_ = t.AssertErr(Sm2Signature.FromRawBytes(zeroRaw))
+	let zeroRDer = MustHex(t, "3006020100020101")
+	let zeroSDer = MustHex(t, "3006020101020100")
+	_ = t.AssertErr(Sm2Signature.FromDerBytes(zeroRDer))
+	_ = t.AssertErr(Sm2Signature.FromDerBytes(zeroSDer))
+
+	// 3. SM2 Decrypt rejects off-curve C1 ciphertext
+	let badCt = List[U8].WithCapacity(100)
+	badCt.Push(0x04u8)
+	var bi: I64 = 0
+	for bi < 64 {
+		badCt.Push(0u8)
+		bi += 1
+	}
+	for bi < 100 {
+		badCt.Push(0xAAu8)
+		bi += 1
+	}
+	_ = t.AssertErr(priv.Decrypt(badCt, .C1C3C2))
+
+	// 4. Sm4Cipher.Zeroize & Sm3Hasher.Zeroize wipe all round keys and state words
+	let sm4Key = MustHex(t, "0123456789abcdeffedcba9876543210")
+	var cipher = t.AssertOk(Sm4Cipher.New(sm4Key))
+	cipher.Zeroize()
+	var ri: I64 = 0
+	for ri < 32 {
+		t.Equal(cipher.rk[ri], 0u32)
+		t.Equal(cipher.drk[ri], 0u32)
+		ri += 1
+	}
+
+	var hasher = Sm3Hasher.New()
+	hasher.WriteString("sensitive-sm3-input")
+	hasher.Zeroize()
+	t.Equal(hasher.v0, 0u32)
+	t.Equal(hasher.v7, 0u32)
+	t.Equal(hasher.bufLen, 0)
+	t.Equal(hasher.totalBytes, 0u64)
+}
