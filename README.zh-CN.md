@@ -1,5 +1,7 @@
 # gm
 
+[English](README.md) | 简体中文
+
 纯 Lin 零依赖国密算法套件（SM2、SM3、SM4），涵盖 HMAC/PBKDF2/HKDF-SM3、SM4 ECB/CBC/CTR/GCM 与 SM2 签名验签、加解密。
 
 ## 特性

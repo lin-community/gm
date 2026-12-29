@@ -1,6 +1,8 @@
 # gm
 
-Pure-Lin Chinese National Cryptography (国密) library implementing **SM3**, **SM4**, and **SM2** with **zero third-party dependencies** and zero FFI (`[pure]`). It uses only the Lin 0.21.0 standard library and core primitives (`std.crypto` for `ConstantTimeEq`/`Zeroize`, `std.rand` for OS CSPRNG, `core.simd.U8x16` for block XOR, and `core.cpu.Clmul64` for optional hardware GHASH acceleration with constant-time software fallback).
+English | [简体中文](README.zh-CN.md)
+
+Pure-Lin Chinese National Cryptography (国密) library implementing **SM3**, **SM4**, and **SM2** with **zero third-party dependencies** and zero FFI (`[pure]`). It uses only the Lin `>= 0.22.0` standard library and core primitives (`std.crypto` for `ConstantTimeEq`/`Zeroize`, `std.rand` for OS CSPRNG, `core.simd.U8x16` for block XOR, and `core.cpu.Clmul64` for optional hardware GHASH acceleration with constant-time software fallback).
 
 ## Features & Standards
 
@@ -33,7 +35,7 @@ Add `gm` to your `lin.toml`:
 
 ```toml
 [dependencies]
-"lin-community/gm" = "0.3.0"
+"lin-community/gm" = "0.3.1"
 ```
 
 ## Quick Start
@@ -80,7 +82,7 @@ let recovered = try priv.Decrypt(ct, .C1C3C2)
 
 ## Verification & Testing
 
-Run all quality gates locally (Lin `>=0.21.0`):
+Run all quality gates locally (Lin `>=0.22.0`):
 
 ```bash
 lin fmt --check .
