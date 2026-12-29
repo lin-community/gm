@@ -1,5 +1,6 @@
 // ===== SM4-GCM (RFC 8998 / NIST SP 800-38D) =====
 
+import core.bits
 import core.cpu
 import core.simd
 import std.crypto
@@ -259,28 +260,67 @@ fun GhashTable(t: GfTable, aad: List[U8], ct: List[U8]) -> Gf128 {
 	Gf128MulTable(Gf128{ hi: y.hi ^ aadBits; lo: y.lo ^ ctBits }, t)
 }
 
-fun Sm4GhashCompute(h: Gf128, aad: List[U8], ctBuf: List[U8], ctLen: I64) -> Gf128 {
-	let aadBits = aad.Len() as U64 * 8u64
-	let ctBits = ctLen as U64 * 8u64
-	if Sm4GcmClmulSupported() {
-		let hXor = h.lo ^ h.hi
-		var y = Gf128{ hi: 0u64; lo: 0u64 }
-		y = GhashUpdateSliceClmul(y, h.lo, h.hi, hXor, aad, aad.Len())
-		y = GhashUpdateSliceClmul(y, h.lo, h.hi, hXor, ctBuf, ctLen)
-		var yLo = y.lo ^ ctBits
-		var yHi = y.hi ^ aadBits
-		Sm4GhashMulClmul(var yLo, var yHi, h.lo, h.hi, hXor)
-		return Gf128{ hi: yHi; lo: yLo }
+/// Batched hardware-accelerated GHASH over `data` using `core.cpu.GhashBlocksPow4`
+/// (with automatic portable fallback when PMULL/PCLMULQDQ is unavailable).
+@NoGC
+unsafe fun Sm4GhashUpdatePow4(yHiPtr: *U64, yLoPtr: *U64, hPowPtr: *U64, data: Slice[U8]) {
+	let n = data.Len()
+	let fullBlocks = n / 16
+	let off = fullBlocks * 16
+	// SAFETY: Caller guarantees `yHiPtr`, `yLoPtr`, and 8-element `hPowPtr` are valid; `fixed` pins `data`.
+	unsafe {
+		if fullBlocks > 0 {
+			fixed (data) {
+				cpu.GhashBlocksPow4(yHiPtr, yLoPtr, hPowPtr, data.AsPtr(), fullBlocks)
+			}
+		}
+		if off < n {
+			var tail: Array[U8, 16] = Array.Zero()
+			var i: I64 = 0
+			for off + i < n {
+				tail[i] = data[off + i]
+				i += 1
+			}
+			cpu.GhashBlocksPow4(yHiPtr, yLoPtr, hPowPtr, tail.AsPtr(), 1)
+		}
 	}
-	let table = GfTableFromH(h)
-	var y = Gf128{ hi: 0u64; lo: 0u64 }
-	y = GhashUpdateBytes(y, table, aad)
-	y = GhashUpdateSlice(y, table, ctBuf, ctLen)
-	Gf128MulTable(Gf128{ hi: y.hi ^ aadBits; lo: y.lo ^ ctBits }, table)
 }
 
-/// 16-block constant-time bitsliced SM4-GCM GCTR over `data[0..dataLen]` using `core.simd.U8x16` XOR.
-fun GcmGctrWordsRange(cipher: Sm4Cipher, j0: Sm4Words, data: List[U8], dataLen: I64, out: List[U8]) {
+/// Computes GHASH(H, aad, ct) via batched 4-block aggregated `core.cpu.GhashBlocksPow4`.
+fun Sm4GhashComputeSlice(h: Gf128, aad: Slice[U8], ct: Slice[U8]) -> Gf128 {
+	// Pre-shift H left by 1 modulo x^128 + x^127 + x^126 + x^121 + 1 for reflected GHASH.
+	let carry = h.hi >> 63u64
+	var hpHi = (h.hi << 1u64) | (h.lo >> 63u64)
+	var hpLo = h.lo << 1u64
+	if carry != 0u64 {
+		hpHi ^= 0xc200000000000000u64
+		hpLo ^= 1u64
+	}
+	let hPow: Array[U64, 8] = Array.Zero()
+	var yHi: U64 = 0u64
+	var yLo: U64 = 0u64
+	let lenBlk: Array[U8, 16] = Array.Zero()
+	// SAFETY: `hPow` (8 `U64`), `lenBlk` (16 `U8`), and stack locals `yHi`/`yLo` are valid for `GhashPrecomputePow4`/`GhashBlocksPow4`.
+	unsafe {
+		let hpp = hPow.AsPtr()
+		cpu.GhashPrecomputePow4(hpHi, hpLo, hpp)
+		Sm4GhashUpdatePow4(&yHi, &yLo, hpp, aad)
+		Sm4GhashUpdatePow4(&yHi, &yLo, hpp, ct)
+		let lp = lenBlk.AsPtr()
+		bits.WriteU64BE(lp, 0, aad.Len() as U64 * 8u64)
+		bits.WriteU64BE(lp, 8, ct.Len() as U64 * 8u64)
+		cpu.GhashBlocksPow4(&yHi, &yLo, hpp, lp, 1)
+		var zi: I64 = 0
+		for zi < 8 {
+			mem.VolatileWrite[U64](hpp + zi, 0u64)
+			zi += 1
+		}
+	}
+	Gf128{ hi: yHi; lo: yLo }
+}
+
+/// 64-block constant-time bitsliced SM4-GCM GCTR over `data[0..dataLen]` using `core.simd.U8x16` XOR.
+fun GcmGctrSliceRange(cipher: Sm4Cipher, j0: Sm4Words, data: Slice[U8], dataLen: I64, out: List[U8]) {
 	if dataLen == 0 {
 		return
 	}
@@ -319,6 +359,33 @@ fun GcmGctrWordsRange(cipher: Sm4Cipher, j0: Sm4Words, data: List[U8], dataLen: 
 					}
 					off += 1024
 				}
+				let remBlocks = (dataLen - off) / 16
+				if remBlocks >= SM4_BITSLICE_MIN_BLOCKS {
+					var k: I64 = 0
+					for k < remBlocks {
+						bp[k] = ctr
+						ctr.w3 = ctr.w3 + 1u32
+						k += 1
+					}
+					let zeroW = Sm4Words{
+						w0: 0u32
+						w1: 0u32
+						w2: 0u32
+						w3: 0u32
+					}
+					for k < 64 {
+						bp[k] = zeroW
+						k += 1
+					}
+					Sm4Crypt64BlocksPtr(rkp, bp)
+					k = 0
+					for k < remBlocks {
+						Sm4StoreWordsPtr(bp[k], ksp)
+						Sm4XorBlockSimd(op + off + k * 16, dp + off + k * 16, ksp)
+						k += 1
+					}
+					off += remBlocks * 16
+				}
 				for dataLen - off >= 16 {
 					let w = Sm4CryptWordsPtr(rkp, ctr)
 					ctr.w3 = ctr.w3 + 1u32
@@ -337,23 +404,20 @@ fun GcmGctrWordsRange(cipher: Sm4Cipher, j0: Sm4Words, data: List[U8], dataLen: 
 				}
 			}
 		}
+		crypto.Zeroize(ks.AsSlice())
 	}
 }
 
-fun GcmGctrWords(cipher: Sm4Cipher, j0: Sm4Words, data: List[U8], out: List[U8]) {
-	GcmGctrWordsRange(cipher, j0, data, data.Len(), out)
-}
-
-fun GcmJ0Words(nonce: List[U8]) -> Sm4Words {
+fun GcmJ0WordsSlice(nonce: Slice[U8]) -> Sm4Words {
 	Sm4Words{
-		w0: ReadBeU32(nonce, 0)
-		w1: ReadBeU32(nonce, 4)
-		w2: ReadBeU32(nonce, 8)
+		w0: ReadBeU32Slice(nonce, 0)
+		w1: ReadBeU32Slice(nonce, 4)
+		w2: ReadBeU32Slice(nonce, 8)
 		w3: 1u32
 	}
 }
 
-fun Sm4GcmValidateNonce(nonce: List[U8]) -> Unit ! GmError {
+fun Sm4GcmValidateNonceSlice(nonce: Slice[U8]) -> Unit ! GmError {
 	if nonce.Len() != SM4_GCM_NONCE_SIZE {
 		return .Err(GmError.New(.InvalidInput, "sm4-gcm: nonce must be exactly 12 bytes"))
 	}
@@ -363,6 +427,75 @@ fun Sm4GcmValidateNonce(nonce: List[U8]) -> Unit ! GmError {
 fun Sm4GcmValidateTagLen(tagLen: I64) -> Unit ! GmError {
 	if tagLen < 12 || tagLen > SM4_GCM_TAG_SIZE {
 		return .Err(GmError.New(.InvalidInput, "sm4-gcm: tagLen must be 12..16 bytes"))
+	}
+	.Ok(.())
+}
+
+/// Encrypts and authenticates `plaintext` under SM4-GCM directly into reusable `dst`
+/// (`ciphertext || 16-byte tag`), accepting zero-copy `Slice[U8]` inputs.
+pub fun Sm4GcmSealInto(
+	key: Slice[U8],
+	nonce: Slice[U8],
+	plaintext: Slice[U8],
+	aad: Slice[U8],
+	dst: List[U8],
+) -> Unit ! GmError {
+	Sm4GcmSealWithTagLenInto(key, nonce, plaintext, aad, SM4_GCM_TAG_SIZE, dst)
+}
+
+/// Encrypts and authenticates `plaintext` under SM4-GCM with a `tagLen`-byte tag (`12..16`)
+/// directly into reusable `dst`, accepting zero-copy `Slice[U8]` inputs.
+pub fun Sm4GcmSealWithTagLenInto(
+	key: Slice[U8],
+	nonce: Slice[U8],
+	plaintext: Slice[U8],
+	aad: Slice[U8],
+	tagLen: I64,
+	dst: List[U8],
+) -> Unit ! GmError {
+	dst.Clear()
+	try Sm4GcmValidateNonceSlice(nonce)
+	try Sm4GcmValidateTagLen(tagLen)
+	var cipher = try Sm4Cipher.NewSlice(key)
+	defer {
+		cipher.Zeroize()
+	}
+	let rk = cipher.rk
+	// SAFETY: `rk` is a 32-element stack array valid for `Sm4CryptWordsPtr`.
+	let hw = unsafe {
+		Sm4CryptWordsPtr(rk.AsPtr(), Sm4Words{
+			w0: 0u32
+			w1: 0u32
+			w2: 0u32
+			w3: 0u32
+		})
+	}
+	let h = Gf128{
+		hi: ((hw.w0 as U64) << 32) | (hw.w1 as U64)
+		lo: ((hw.w2 as U64) << 32) | (hw.w3 as U64)
+	}
+	let j0 = GcmJ0WordsSlice(nonce)
+	let ctLen = plaintext.Len()
+	PrepareDstLen(dst, ctLen + tagLen)
+	GcmGctrSliceRange(cipher, j0, plaintext, ctLen, dst)
+	let s = Sm4GhashComputeSlice(h, aad, dst.AsSlice()[0..ctLen])
+	// SAFETY: `rk` is a 32-element stack array valid for `Sm4CryptWordsPtr`.
+	let ej0 = unsafe { Sm4CryptWordsPtr(rk.AsPtr(), j0) }
+	let tagWords = Sm4Words{
+		w0: ((s.hi >> 32) as U32) ^ ej0.w0
+		w1: ((s.hi & 0xFFFFFFFFu64) as U32) ^ ej0.w1
+		w2: ((s.lo >> 32) as U32) ^ ej0.w2
+		w3: ((s.lo & 0xFFFFFFFFu64) as U32) ^ ej0.w3
+	}
+	if tagLen == 16 {
+		Sm4WriteWords(tagWords, dst, ctLen)
+	} else {
+		let tb = Sm4WordsToBytes(tagWords)
+		var i: I64 = 0
+		for i < tagLen {
+			dst.Set(ctLen + i, tb[i])
+			i += 1
+		}
 	}
 	.Ok(.())
 }
@@ -382,72 +515,40 @@ pub fun Sm4GcmSealWithTagLen(
 	aad: List[U8],
 	tagLen: I64,
 ) -> List[U8] ! GmError {
-	try Sm4GcmValidateNonce(nonce)
-	try Sm4GcmValidateTagLen(tagLen)
-	var cipher = try Sm4Cipher.New(key)
-	defer {
-		cipher.Zeroize()
-	}
-	let rk = cipher.rk
-	// SAFETY: `rk` is a 32-element stack array valid for `Sm4CryptWordsPtr`.
-	let hw = unsafe {
-		Sm4CryptWordsPtr(rk.AsPtr(), Sm4Words{
-			w0: 0u32
-			w1: 0u32
-			w2: 0u32
-			w3: 0u32
-		})
-	}
-	let h = Gf128{
-		hi: ((hw.w0 as U64) << 32) | (hw.w1 as U64)
-		lo: ((hw.w2 as U64) << 32) | (hw.w3 as U64)
-	}
-	let j0 = GcmJ0Words(nonce)
-	let ctLen = plaintext.Len()
-	let out = ZeroBytes(ctLen + tagLen)
-	GcmGctrWords(cipher, j0, plaintext, out)
-	let s = Sm4GhashCompute(h, aad, out, ctLen)
-	// SAFETY: `rk` is a 32-element stack array valid for `Sm4CryptWordsPtr`.
-	let ej0 = unsafe { Sm4CryptWordsPtr(rk.AsPtr(), j0) }
-	let tagWords = Sm4Words{
-		w0: ((s.hi >> 32) as U32) ^ ej0.w0
-		w1: ((s.hi & 0xFFFFFFFFu64) as U32) ^ ej0.w1
-		w2: ((s.lo >> 32) as U32) ^ ej0.w2
-		w3: ((s.lo & 0xFFFFFFFFu64) as U32) ^ ej0.w3
-	}
-	if tagLen == 16 {
-		Sm4WriteWords(tagWords, out, ctLen)
-	} else {
-		let tb = Sm4WordsToBytes(tagWords)
-		var i: I64 = 0
-		for i < tagLen {
-			out.Set(ctLen + i, tb[i])
-			i += 1
-		}
-	}
+	let out = List[U8].WithCapacity(plaintext.Len() + (if tagLen > 0 { tagLen } else { 0 }))
+	try Sm4GcmSealWithTagLenInto(key.AsSlice(), nonce.AsSlice(), plaintext.AsSlice(), aad.AsSlice(), tagLen, out)
 	.Ok(out)
 }
 
-/// Verifies the 16-byte authentication tag in constant time and decrypts SM4-GCM `ciphertextWithTag`.
-pub fun Sm4GcmOpen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! GmError {
-	Sm4GcmOpenWithTagLen(key, nonce, ciphertextWithTag, aad, SM4_GCM_TAG_SIZE)
+/// Verifies the 16-byte authentication tag in constant time and decrypts SM4-GCM `ciphertextWithTag`
+/// directly into reusable `dst` (leaves `dst` empty on authentication failure).
+pub fun Sm4GcmOpenInto(
+	key: Slice[U8],
+	nonce: Slice[U8],
+	ciphertextWithTag: Slice[U8],
+	aad: Slice[U8],
+	dst: List[U8],
+) -> Unit ! GmError {
+	Sm4GcmOpenWithTagLenInto(key, nonce, ciphertextWithTag, aad, SM4_GCM_TAG_SIZE, dst)
 }
 
-/// Verifies a `tagLen`-byte truncated authentication tag in constant time and decrypts SM4-GCM `ciphertextWithTag`.
-/// Requires a 12-byte nonce; `tagLen` must be in `12..16` bytes.
-pub fun Sm4GcmOpenWithTagLen(
-	key: List[U8],
-	nonce: List[U8],
-	ciphertextWithTag: List[U8],
-	aad: List[U8],
+/// Verifies a `tagLen`-byte (`12..16`) authentication tag in constant time and decrypts SM4-GCM
+/// `ciphertextWithTag` directly into reusable `dst` (leaves `dst` empty on authentication failure).
+pub fun Sm4GcmOpenWithTagLenInto(
+	key: Slice[U8],
+	nonce: Slice[U8],
+	ciphertextWithTag: Slice[U8],
+	aad: Slice[U8],
 	tagLen: I64,
-) -> List[U8] ! GmError {
-	try Sm4GcmValidateNonce(nonce)
+	dst: List[U8],
+) -> Unit ! GmError {
+	dst.Clear()
+	try Sm4GcmValidateNonceSlice(nonce)
 	try Sm4GcmValidateTagLen(tagLen)
 	if ciphertextWithTag.Len() < tagLen {
 		return .Err(GmError.New(.InvalidCiphertext, "sm4-gcm: ciphertext shorter than ${tagLen}-byte authentication tag"))
 	}
-	var cipher = try Sm4Cipher.New(key)
+	var cipher = try Sm4Cipher.NewSlice(key)
 	defer {
 		cipher.Zeroize()
 	}
@@ -465,10 +566,10 @@ pub fun Sm4GcmOpenWithTagLen(
 		hi: ((hw.w0 as U64) << 32) | (hw.w1 as U64)
 		lo: ((hw.w2 as U64) << 32) | (hw.w3 as U64)
 	}
-	let j0 = GcmJ0Words(nonce)
+	let j0 = GcmJ0WordsSlice(nonce)
 
 	let ctLen = ciphertextWithTag.Len() - tagLen
-	let s = Sm4GhashCompute(h, aad, ciphertextWithTag, ctLen)
+	let s = Sm4GhashComputeSlice(h, aad, ciphertextWithTag[0..ctLen])
 	// SAFETY: `rk` is a 32-element stack array valid for `Sm4CryptWordsPtr`.
 	let ej0 = unsafe { Sm4CryptWordsPtr(rk.AsPtr(), j0) }
 	let tw = Sm4Words{
@@ -492,7 +593,31 @@ pub fun Sm4GcmOpenWithTagLen(
 	if diff != 0u8 {
 		return .Err(GmError.New(.AuthFailed, "sm4-gcm: authentication tag mismatch"))
 	}
-	let pt = ZeroBytes(ctLen)
-	GcmGctrWordsRange(cipher, j0, ciphertextWithTag, ctLen, pt)
+	PrepareDstLen(dst, ctLen)
+	GcmGctrSliceRange(cipher, j0, ciphertextWithTag, ctLen, dst)
+	.Ok(.())
+}
+
+/// Verifies the 16-byte authentication tag in constant time and decrypts SM4-GCM `ciphertextWithTag`.
+pub fun Sm4GcmOpen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! GmError {
+	Sm4GcmOpenWithTagLen(key, nonce, ciphertextWithTag, aad, SM4_GCM_TAG_SIZE)
+}
+
+/// Verifies a `tagLen`-byte truncated authentication tag in constant time and decrypts SM4-GCM `ciphertextWithTag`.
+/// Requires a 12-byte nonce; `tagLen` must be in `12..16` bytes.
+pub fun Sm4GcmOpenWithTagLen(
+	key: List[U8],
+	nonce: List[U8],
+	ciphertextWithTag: List[U8],
+	aad: List[U8],
+	tagLen: I64,
+) -> List[U8] ! GmError {
+	let cap = if ciphertextWithTag.Len() > tagLen && tagLen > 0 {
+		ciphertextWithTag.Len() - tagLen
+	} else {
+		0
+	}
+	let pt = List[U8].WithCapacity(cap)
+	try Sm4GcmOpenWithTagLenInto(key.AsSlice(), nonce.AsSlice(), ciphertextWithTag.AsSlice(), aad.AsSlice(), tagLen, pt)
 	.Ok(pt)
 }

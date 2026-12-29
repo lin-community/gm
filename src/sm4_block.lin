@@ -536,6 +536,58 @@ unsafe fun Sm4Crypt64BlocksPtr(rk: *U32, blocks: *Sm4Words) {
 	}
 }
 
+@Inline
+@NoGC
+fun ReadBeU32Slice(buf: Slice[U8], off: I64) -> U32 {
+	let b0 = buf[off] as U32
+	let b1 = buf[off + 1] as U32
+	let b2 = buf[off + 2] as U32
+	let b3 = buf[off + 3] as U32
+	(b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+}
+
+/// Validates and strips PKCS#7 padding in-place in constant time with respect to padding bytes.
+/// On invalid padding, zeroizes and clears `data` before returning a generic error.
+fun Pkcs7UnpadInPlace(data: List[U8], blockSize: I64) -> Unit ! GmError {
+	if blockSize <= 0 || blockSize > 255 {
+		ZeroizeSensitiveBytes(data)
+		data.Clear()
+		return .Err(GmError.New(.InvalidCiphertext, "pkcs7: invalid padding"))
+	}
+	let n = data.Len()
+	if n == 0 || n % blockSize != 0 {
+		ZeroizeSensitiveBytes(data)
+		data.Clear()
+		return .Err(GmError.New(.InvalidCiphertext, "pkcs7: invalid padding"))
+	}
+	let zero: U64 = 0 as U64
+	let padByte = data[n - 1] as U64
+	let blockU = blockSize as U64
+	let badRange = ((padByte > blockU) as U64) | ((padByte == zero) as U64)
+	var bad: U64 = badRange
+	var i: I64 = 0
+	for i < blockSize {
+		let idx = n - 1 - i
+		let byteVal = data[idx] as U64
+		let diff = byteVal ^ padByte
+		let mask = zero - ((i as U64 - padByte) >> 63)
+		bad = bad | (diff & mask)
+		i += 1
+	}
+	if bad != zero {
+		ZeroizeSensitiveBytes(data)
+		data.Clear()
+		return .Err(GmError.New(.InvalidCiphertext, "pkcs7: invalid padding"))
+	}
+	let padLen = padByte as I64
+	let outLen = n - padLen
+	// SAFETY: `0 <= outLen < n == data.Len()`; shrinking length in-place avoids copying the output.
+	unsafe {
+		data.SetLen(outLen)
+	}
+	.Ok(.())
+}
+
 /// GM/T 0002-2012 SM4 128-bit block cipher with pre-expanded round keys.
 pub struct Sm4Cipher {
 	rk: Array[U32, 32]
@@ -543,15 +595,15 @@ pub struct Sm4Cipher {
 }
 
 def Sm4Cipher {
-	/// Expands a 16-byte SM4 key into 32 encryption and decryption round keys (constant-time).
-	pub fun New(key: List[U8]) -> Sm4Cipher ! GmError {
+	/// Expands a 16-byte SM4 key slice into 32 encryption and decryption round keys (constant-time).
+	pub fun NewSlice(key: Slice[U8]) -> Sm4Cipher ! GmError {
 		if key.Len() != 16 {
 			return .Err(GmError.New(.InvalidKey, "sm4: key must be 16 bytes"))
 		}
-		var k0 = ReadBeU32(key, 0) ^ (0xA3B1BAC6 as U32)
-		var k1 = ReadBeU32(key, 4) ^ (0x56AA3350 as U32)
-		var k2 = ReadBeU32(key, 8) ^ (0x677D9197 as U32)
-		var k3 = ReadBeU32(key, 12) ^ (0xB27022DC as U32)
+		var k0 = ReadBeU32Slice(key, 0) ^ (0xA3B1BAC6 as U32)
+		var k1 = ReadBeU32Slice(key, 4) ^ (0x56AA3350 as U32)
+		var k2 = ReadBeU32Slice(key, 8) ^ (0x677D9197 as U32)
+		var k3 = ReadBeU32Slice(key, 12) ^ (0xB27022DC as U32)
 
 		var rk: Array[U32, 32] = Array.Zero()
 		var drk: Array[U32, 32] = Array.Zero()
@@ -569,6 +621,11 @@ def Sm4Cipher {
 		}
 
 		.Ok(Sm4Cipher{ rk: rk; drk: drk })
+	}
+
+	/// Expands a 16-byte SM4 key into 32 encryption and decryption round keys (constant-time).
+	pub fun New(key: List[U8]) -> Sm4Cipher ! GmError {
+		Sm4Cipher.NewSlice(key.AsSlice())
 	}
 
 	/// Securely overwrites all encryption and decryption round keys with zeros using volatile stores.

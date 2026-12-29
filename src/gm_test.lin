@@ -1691,3 +1691,69 @@ fun TestSm2AdversarialPointSignatureRejectionAndCipherZeroize(t: ^testing.Test) 
 	t.Equal(hasher.bufLen, 0)
 	t.Equal(hasher.totalBytes, 0u64)
 }
+
+@Test
+fun TestSm4BitslicedCbcAndZeroAllocIntoApis(t: ^testing.Test) {
+	let key = MustHex(t, "0123456789abcdeffedcba9876543210")
+	let iv = MustHex(t, "fedcba98765432100123456789abcdef")
+	let nonce = MustHex(t, "00001234567800000000abcd")
+	let aad = MustHex(t, "feedfacedeadbeeffeedfacedeadbeefabaddad2")
+
+	// Test sizes crossing single-block, 8-block padded bitslice, 64-block full bitslice, and multi-batch boundaries.
+	let sizes: List[I64] = [0, 1, 15, 16, 17, 127, 128, 255, 256, 512, 1024, 1040, 2048, 4111]
+	let ctDst = List[U8].WithCapacity(4200)
+	let ptDst = List[U8].WithCapacity(4200)
+
+	for sz in sizes {
+		let pt = List[U8].WithCapacity(sz)
+		var i: I64 = 0
+		for i < sz {
+			pt.Push((i * 31 + 17 & 0xFF) as U8)
+			i += 1
+		}
+
+		// ECB round-trip + parity with Sm4EcbEncrypt/Decrypt
+		t.AssertOk(Sm4EcbEncryptInto(key.AsSlice(), pt.AsSlice(), ctDst))
+		let ecbRef = t.AssertOk(Sm4EcbEncrypt(key, pt))
+		t.Equal(ctDst.AsSlice(), ecbRef.AsSlice())
+		t.AssertOk(Sm4EcbDecryptInto(key.AsSlice(), ctDst.AsSlice(), ptDst))
+		t.Equal(ptDst.AsSlice(), pt.AsSlice())
+
+		// CBC round-trip (exercising 64-block & 8-block bitsliced CBC decrypt)
+		t.AssertOk(Sm4CbcEncryptInto(key.AsSlice(), iv.AsSlice(), pt.AsSlice(), ctDst))
+		let cbcRef = t.AssertOk(Sm4CbcEncrypt(key, iv, pt))
+		t.Equal(ctDst.AsSlice(), cbcRef.AsSlice())
+		t.AssertOk(Sm4CbcDecryptInto(key.AsSlice(), iv.AsSlice(), ctDst.AsSlice(), ptDst))
+		t.Equal(ptDst.AsSlice(), pt.AsSlice())
+
+		// CTR round-trip
+		t.AssertOk(Sm4CtrCryptInto(key.AsSlice(), iv.AsSlice(), pt.AsSlice(), ctDst))
+		t.AssertOk(Sm4CtrCryptInto(key.AsSlice(), iv.AsSlice(), ctDst.AsSlice(), ptDst))
+		t.Equal(ptDst.AsSlice(), pt.AsSlice())
+
+		// GCM round-trip + GHASH reference table parity
+		t.AssertOk(Sm4GcmSealInto(key.AsSlice(), nonce.AsSlice(), pt.AsSlice(), aad.AsSlice(), ctDst))
+		t.Equal(ctDst.Len(), sz + 16)
+		let ctOnly = SliceBytes(ctDst, 0, sz)
+		let tagOnly = SliceBytes(ctDst, sz, ctDst.Len())
+		let expTag = Sm4GcmExpectedTag(t, key, nonce, ctOnly, aad)
+		t.Equal(tagOnly.AsSlice(), expTag.AsSlice())
+		t.AssertOk(Sm4GcmOpenInto(key.AsSlice(), nonce.AsSlice(), ctDst.AsSlice(), aad.AsSlice(), ptDst))
+		t.Equal(ptDst.AsSlice(), pt.AsSlice())
+	}
+
+	// Verify CBC bad-padding failure clears dst and returns InvalidCiphertext.
+	let sample = RepeatByte(0x42u8, 1280)
+	t.AssertOk(Sm4CbcEncryptInto(key.AsSlice(), iv.AsSlice(), sample.AsSlice(), ctDst))
+	ctDst.Set(ctDst.Len() - 1, ctDst[ctDst.Len() - 1] ^ 0xFFu8)
+	let badPad = t.AssertErr(Sm4CbcDecryptInto(key.AsSlice(), iv.AsSlice(), ctDst.AsSlice(), ptDst))
+	t.Equal(badPad.kind, .InvalidCiphertext)
+	t.Equal(ptDst.Len(), 0)
+
+	// Verify GCM auth failure clears dst and returns AuthFailed.
+	t.AssertOk(Sm4GcmSealInto(key.AsSlice(), nonce.AsSlice(), sample.AsSlice(), aad.AsSlice(), ctDst))
+	ctDst.Set(ctDst.Len() - 1, ctDst[ctDst.Len() - 1] ^ 0x01u8)
+	let badGcm = t.AssertErr(Sm4GcmOpenInto(key.AsSlice(), nonce.AsSlice(), ctDst.AsSlice(), aad.AsSlice(), ptDst))
+	t.Equal(badGcm.kind, .AuthFailed)
+	t.Equal(ptDst.Len(), 0)
+}
