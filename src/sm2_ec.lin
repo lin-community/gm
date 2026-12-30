@@ -234,6 +234,7 @@ fun ReadTableAffine(tbl: Slice[U8], idx: I64) -> AffinePoint {
 	if idx < 0 || idx >= 8 || tbl.Len() < 8 * 64 {
 		return AffinePoint{ x: U256.Zero(); y: U256.Zero(); infinity: true }
 	}
+	// SAFETY: POD 8-word stack buffer fully overwritten by `mem.Copy` immediately below before read.
 	let w: Array[U64, 8] = unsafe mem.Uninit[Array[U64, 8]]()
 	fixed (tbl) {
 		// SAFETY: `idx` is in `0..8` and `tbl.Len() >= 512`, so `idx * 64 .. idx * 64 + 64` is in-bounds.
@@ -274,6 +275,7 @@ fun Sm2AddBaseGroupCT(acc: JacPoint, tbl: Slice[U8], digit: I64) -> JacPoint {
 	var y2: U64 = 0u64
 	var y3: U64 = 0u64
 	if tbl.Len() >= 8 * 64 {
+		// SAFETY: POD 64-word stack buffer fully overwritten by `mem.Copy` immediately below before read.
 		let w: Array[U64, 64] = unsafe mem.Uninit[Array[U64, 64]]()
 		fixed (tbl) {
 			// SAFETY: `tbl.Len() >= 512` is checked above and `tbl` is pinned by `fixed`.

@@ -262,6 +262,7 @@ fun GhashTable(t: GfTable, aad: List[U8], ct: List[U8]) -> Gf128 {
 
 /// Batched hardware-accelerated GHASH over `data` using `core.cpu.GhashBlocksPow4`
 /// (with automatic portable fallback when PMULL/PCLMULQDQ is unavailable).
+// SAFETY: Caller guarantees `yHiPtr`, `yLoPtr`, and 8-element `hPowPtr` are valid.
 @NoGC
 unsafe fun Sm4GhashUpdatePow4(yHiPtr: *U64, yLoPtr: *U64, hPowPtr: *U64, data: Slice[U8]) {
 	let n = data.Len()

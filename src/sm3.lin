@@ -77,8 +77,8 @@ fun ReadBeU32(buf: List[U8], off: I64) -> U32 {
 @When(BuildTarget.ARCH == .X86_64 || BuildTarget.ARCH == .AArch64) {
 	@Inline
 	@NoGC
+	// SAFETY: Caller guarantees `p + off .. p + off + 4` is in-bounds and pinned.
 	unsafe fun LoadBeU32Ptr(p: *U8, off: I64) -> U32 {
-		// SAFETY: Caller guarantees `p + off .. p + off + 4` is in-bounds and pinned.
 		unsafe {
 			bits.SwapBytes32(mem.ReadUnaligned[U32]((p + off) as *U32))
 		}
@@ -86,8 +86,8 @@ fun ReadBeU32(buf: List[U8], off: I64) -> U32 {
 
 	@Inline
 	@NoGC
+	// SAFETY: Caller guarantees `dst + off .. dst + off + 4` is in-bounds and writable.
 	unsafe fun StoreBeU32Ptr(dst: *U8, off: I64, v: U32) {
-		// SAFETY: Caller guarantees `dst + off .. dst + off + 4` is in-bounds and writable.
 		unsafe {
 			mem.WriteUnaligned[U32]((dst + off) as *U32, bits.SwapBytes32(v))
 		}
@@ -95,8 +95,8 @@ fun ReadBeU32(buf: List[U8], off: I64) -> U32 {
 
 	@Inline
 	@NoGC
+	// SAFETY: Caller guarantees `p + off .. p + off + 8` is in-bounds and pinned.
 	unsafe fun LoadBeU64Ptr(p: *U8, off: I64) -> U64 {
-		// SAFETY: Caller guarantees `p + off .. p + off + 8` is in-bounds and pinned.
 		unsafe {
 			bits.SwapBytes64(mem.ReadUnaligned[U64]((p + off) as *U64))
 		}
@@ -106,8 +106,8 @@ fun ReadBeU32(buf: List[U8], off: I64) -> U32 {
 @When(BuildTarget.ARCH != .X86_64 && BuildTarget.ARCH != .AArch64) {
 	@Inline
 	@NoGC
+	// SAFETY: Caller guarantees `p + off .. p + off + 4` is in-bounds and pinned.
 	unsafe fun LoadBeU32Ptr(p: *U8, off: I64) -> U32 {
-		// SAFETY: Caller guarantees `p + off .. p + off + 4` is in-bounds and pinned.
 		unsafe {
 			((p[off] as U32) << 24u32) | ((p[off + 1] as U32) << 16u32) |
 				((p[off + 2] as U32) << 8u32) | (p[off + 3] as U32)
@@ -116,8 +116,8 @@ fun ReadBeU32(buf: List[U8], off: I64) -> U32 {
 
 	@Inline
 	@NoGC
+	// SAFETY: Caller guarantees `dst + off .. dst + off + 4` is in-bounds and writable.
 	unsafe fun StoreBeU32Ptr(dst: *U8, off: I64, v: U32) {
-		// SAFETY: Caller guarantees `dst + off .. dst + off + 4` is in-bounds and writable.
 		unsafe {
 			dst[off] = ((v >> 24u32) & 0xFFu32) as U8
 			dst[off + 1] = ((v >> 16u32) & 0xFFu32) as U8
@@ -128,8 +128,8 @@ fun ReadBeU32(buf: List[U8], off: I64) -> U32 {
 
 	@Inline
 	@NoGC
+	// SAFETY: Caller guarantees `p + off .. p + off + 8` is in-bounds and pinned.
 	unsafe fun LoadBeU64Ptr(p: *U8, off: I64) -> U64 {
-		// SAFETY: Caller guarantees `p + off .. p + off + 8` is in-bounds and pinned.
 		unsafe {
 			((LoadBeU32Ptr(p, off) as U64) << 32u64) | (LoadBeU32Ptr(p, off + 4) as U64)
 		}
@@ -236,8 +236,10 @@ def Sm3Hasher {
 		self
 	}
 
+	// SAFETY: Caller guarantees `bp` points to 64 readable bytes.
 	@NoGC
 	unsafe fun CompressBlockPtr(var self, bp: *U8) {
+		// SAFETY: POD 68-word stack array fully initialized immediately below before read.
 		let w: Array[U32, 68] = unsafe mem.Uninit[Array[U32, 68]]()
 		// SAFETY: `w` is a 68-word stack array fully initialized below; caller guarantees `bp` has 64 readable bytes.
 		unsafe {
@@ -405,6 +407,7 @@ def Sm3Hasher {
 		}
 		tmp.CompressArrayBlock(pad)
 
+		// SAFETY: POD 32-byte stack array; all 32 bytes are written immediately below before return.
 		let out: Array[U8, 32] = unsafe mem.Uninit[Array[U8, 32]]()
 		// SAFETY: `out` is a fixed 32-byte stack array; all 32 bytes are written below.
 		unsafe {

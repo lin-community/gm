@@ -146,9 +146,9 @@ fun Sm4RoundT(x: U32) -> U32 {
 
 /// Self-inverse 5-stage SWAR transpose between 32 packed `U64` pairs `(w[i] | w[i+32]<<32)`
 /// and 32 `U64` bit-planes (64 SM4 blocks simultaneously, zero secret-indexed loads).
+// SAFETY: Caller guarantees `ap` points to 32 valid `U64` elements.
 @NoGC
 unsafe fun Sm4Transpose32x64Ptr(ap: *U64) {
-	// SAFETY: Caller guarantees `ap` points to 32 valid `U64` elements.
 	unsafe {
 		var i: I64 = 0
 		for i < 16 {
@@ -202,6 +202,7 @@ unsafe fun Sm4Transpose32x64Ptr(ap: *U64) {
 
 /// Applies the constant-time Canright normal-basis SM4 S-box to 8 contiguous `U64` bit-planes
 /// (`sp[off..off+8]`) for 64 SM4 blocks simultaneously, with zero secret-indexed loads.
+// SAFETY: Caller guarantees `sp[off..off+8]` is valid and writable.
 @NoGC
 unsafe fun Sm4BitsliceSboxByte64(
 	sp: *U64,
@@ -215,7 +216,7 @@ unsafe fun Sm4BitsliceSboxByte64(
 	b6: U64,
 	b7: U64,
 ) {
-	// SAFETY: Caller guarantees `sp[off..off+8]` is valid and writable.
+	// SAFETY: `sp[off..off+8]` contract upheld by caller.
 	unsafe {
 		let u0 = b1 ^ b5 ^ b6 ^ b7
 		let u1 = ~(b3 ^ b4 ^ b5 ^ b6 ^ b7)
@@ -305,9 +306,9 @@ unsafe fun Sm4BitsliceSboxByte64(
 }
 
 /// Evaluates one full-cipher bitsliced SM4 round across 64 blocks: `dst ^= L(tau(a ^ b ^ c ^ rk))`.
+// SAFETY: Caller guarantees `dst` has 128 `U64` planes (`4 × 32`) and `sp` has 32 `U64` planes.
 @NoGC
 unsafe fun Sm4BitsliceRound64(dst: *U64, dstOff: I64, aOff: I64, bOff: I64, cOff: I64, rkVal: U32, sp: *U64) {
-	// SAFETY: Caller guarantees `dst` has 128 `U64` planes (`4 × 32`) and `sp` has 32 `U64` planes.
 	unsafe {
 		var byteIdx: I64 = 0
 		for byteIdx < 4 {
@@ -388,8 +389,8 @@ struct Sm4Words {
 
 @Inline
 @NoGC
+// SAFETY: Caller guarantees `p` points to at least 16 readable bytes.
 unsafe fun Sm4LoadWordsPtr(p: *U8) -> Sm4Words {
-	// SAFETY: Caller guarantees `p` points to at least 16 readable bytes.
 	unsafe {
 		Sm4Words{
 			w0: LoadBeU32Ptr(p, 0)
@@ -402,8 +403,8 @@ unsafe fun Sm4LoadWordsPtr(p: *U8) -> Sm4Words {
 
 @Inline
 @NoGC
+// SAFETY: Caller guarantees `p` points to at least 16 writable bytes.
 unsafe fun Sm4StoreWordsPtr(w: Sm4Words, p: *U8) {
-	// SAFETY: Caller guarantees `p` points to at least 16 writable bytes.
 	unsafe {
 		StoreBeU32Ptr(p, 0, w.w0)
 		StoreBeU32Ptr(p, 4, w.w1)
@@ -414,8 +415,8 @@ unsafe fun Sm4StoreWordsPtr(w: Sm4Words, p: *U8) {
 
 @Inline
 @NoGC
+// SAFETY: Caller guarantees `dst`, `src`, and `ks` each point to at least 16 valid bytes.
 unsafe fun Sm4XorBlockSimd(dst: *U8, src: *U8, ks: *U8) {
-	// SAFETY: Caller guarantees `dst`, `src`, and `ks` each point to at least 16 valid bytes.
 	unsafe {
 		let a = simd.U8x16.Load(src)
 		let b = simd.U8x16.Load(ks)
@@ -449,6 +450,7 @@ fun PushBeU32ToAt(out: List[U8], off: I64, v: U32) {
 }
 
 /// Evaluates SM4 rounds in constant time directly from a round-key pointer (zero secret table lookups).
+// SAFETY: Caller guarantees `rk` points to 32 valid `U32` round keys.
 @NoGC
 unsafe fun Sm4CryptWordsPtr(rk: *U32, inp: Sm4Words) -> Sm4Words {
 	var x0 = inp.w0
@@ -476,8 +478,10 @@ unsafe fun Sm4CryptWordsPtr(rk: *U32, inp: Sm4Words) -> Sm4Words {
 
 /// Constant-time 64-block full-cipher bitsliced SM4 kernel (1,024 bytes per call).
 /// Transposes ONCE on entry and ONCE on exit — zero transposes and zero secret-indexed loads inside all 32 rounds.
+// SAFETY: Caller guarantees `rk` points to 32 round keys and `blocks` points to 64 `Sm4Words`.
 @NoGC
 unsafe fun Sm4Crypt64BlocksPtr(rk: *U32, blocks: *Sm4Words) {
+	// SAFETY: POD stack arrays `planes` (128 `U64`) and `scratch` (32 `U64`) fully written before read.
 	let planes: Array[U64, 128] = unsafe mem.Uninit[Array[U64, 128]]()
 	let scratch: Array[U64, 32] = unsafe mem.Uninit[Array[U64, 32]]()
 	// SAFETY: `planes` (128 `U64`) and `scratch` (32 `U64`) are stack arrays; caller guarantees `rk` has 32 entries and `blocks` has 64 entries.
@@ -634,6 +638,7 @@ def Sm4Cipher {
 	pub fun Zeroize(var self) {
 		let rk = self.rk.AsSlice()
 		let drk = self.drk.AsSlice()
+		// SAFETY: `rk` and `drk` are pinned 32-element `U32` arrays; loop writes indices `0..32` via volatile store.
 		unsafe {
 			fixed (rk) {
 				let rkp = rk.AsPtr()
