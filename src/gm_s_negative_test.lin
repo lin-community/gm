@@ -1,0 +1,345 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+fun NegPatternBytes(n: I64, seed: I64) -> List[U8] {
+	let out = List[U8].WithCapacity(n)
+	var i: I64 = 0
+	for i < n {
+		out.Push((i * 37 + seed * 13 + 7 & 0xFF) as U8)
+		i += 1
+	}
+	out
+}
+
+fun NegCloneBytes(src: List[U8]) -> List[U8] {
+	let out = List[U8].WithCapacity(src.Len())
+	out.AppendSlice(src.AsSlice())
+	out
+}
+
+fun NegFlipByte(src: List[U8], idx: I64, mask: U8) -> List[U8] {
+	let out = NegCloneBytes(src)
+	out.Set(idx, out[idx] ^ mask)
+	out
+}
+
+@Test
+fun TestNegativeSm4GcmTamperAndBounds(t: ^testing.Test) {
+	let key = NegPatternBytes(16, 1)
+	let nonce = NegPatternBytes(12, 2)
+	let aad = NegPatternBytes(21, 3)
+	let pt = NegPatternBytes(65, 4)
+
+	let sealed = t.AssertOk(Sm4GcmSeal(key, nonce, pt, aad))
+	t.Equal(sealed.Len(), pt.Len() + 16)
+	let opened = t.AssertOk(Sm4GcmOpen(key, nonce, sealed, aad))
+	t.Equal(opened.AsSlice(), pt.AsSlice())
+
+	let dst = List[U8].WithCapacity(128)
+	// Tamper ciphertext, tag, AAD, nonce, and key
+	for pos in [0, 32, pt.Len() - 1] {
+		let badCt = NegFlipByte(sealed, pos, 0x01u8)
+		t.Equal(t.AssertErr(Sm4GcmOpen(key, nonce, badCt, aad)).kind, .AuthFailed)
+		dst.Push(0xAAu8)
+		t.Equal(
+			t.AssertErr(Sm4GcmOpenInto(key.AsSlice(), nonce.AsSlice(), badCt.AsSlice(), aad.AsSlice(), dst)).kind,
+			.AuthFailed,
+		)
+		t.Equal(dst.Len(), 0)
+	}
+	for pos in [pt.Len(), pt.Len() + 7, sealed.Len() - 1] {
+		t.Equal(t.AssertErr(Sm4GcmOpen(key, nonce, NegFlipByte(sealed, pos, 0x80u8), aad)).kind, .AuthFailed)
+	}
+	for pos in [0, 10, aad.Len() - 1] {
+		t.Equal(t.AssertErr(Sm4GcmOpen(key, nonce, sealed, NegFlipByte(aad, pos, 0x04u8))).kind, .AuthFailed)
+	}
+	t.Equal(t.AssertErr(Sm4GcmOpen(key, nonce, sealed, [])).kind, .AuthFailed)
+	for pos in [0, 5, 11] {
+		t.Equal(t.AssertErr(Sm4GcmOpen(key, NegFlipByte(nonce, pos, 0x10u8), sealed, aad)).kind, .AuthFailed)
+	}
+	t.Equal(t.AssertErr(Sm4GcmOpen(NegFlipByte(key, 0, 0x01u8), nonce, sealed, aad)).kind, .AuthFailed)
+
+	// Truncated tag lengths 12..16 valid + tamper; invalid tag/nonce/ciphertext lengths rejected
+	var tl: I64 = 12
+	for tl <= 16 {
+		let s = t.AssertOk(Sm4GcmSealWithTagLen(key, nonce, pt, aad, tl))
+		t.Equal(t.AssertOk(Sm4GcmOpenWithTagLen(key, nonce, s, aad, tl)).AsSlice(), pt.AsSlice())
+		t.Equal(
+			t.AssertErr(Sm4GcmOpenWithTagLen(key, nonce, NegFlipByte(s, s.Len() - 1, 0x01u8), aad, tl)).kind,
+			.AuthFailed,
+		)
+		tl += 1
+	}
+	for btl in [-1, 0, 11, 17, 32] {
+		t.Equal(t.AssertErr(Sm4GcmSealWithTagLen(key, nonce, pt, aad, btl)).kind, .InvalidInput)
+		t.Equal(t.AssertErr(Sm4GcmOpenWithTagLen(key, nonce, sealed, aad, btl)).kind, .InvalidInput)
+	}
+	for nLen in [0, 1, 11, 13, 16] {
+		let bn = NegPatternBytes(nLen, 9)
+		t.Equal(t.AssertErr(Sm4GcmSeal(key, bn, pt, aad)).kind, .InvalidInput)
+		t.Equal(t.AssertErr(Sm4GcmOpen(key, bn, sealed, aad)).kind, .InvalidInput)
+	}
+	for tLen in [0, 1, 15] {
+		t.Equal(t.AssertErr(Sm4GcmOpen(key, nonce, NegPatternBytes(tLen, 5), aad)).kind, .InvalidCiphertext)
+	}
+	t.Equal(t.AssertErr(Sm4GcmOpenWithTagLen(key, nonce, NegPatternBytes(11, 5), aad, 12)).kind, .InvalidCiphertext)
+}
+
+@Test
+fun TestNegativeSm2SignatureTamperAndCodec(t: ^testing.Test) {
+	let dBytes = t.AssertOk(HexToBytes("3945208f7b2144b13f36e38ac6d39f95889393692860b51a42fb81ef4df7c5b8"))
+	let kBytes = t.AssertOk(HexToBytes("59276e27d506861a16680f3ad9c02dccef3cc1fa3cdbe4ce6d54b80deac1bc21"))
+	let priv = t.AssertOk(Sm2PrivateKey.FromBytes(dBytes))
+	let pubKey = priv.PublicKey()
+	let uid = Sm2DefaultUserId()
+	let msg = StringToBytes("gm-s-negative-signature-test")
+	let sig = t.AssertOk(priv.SignWithK(uid, msg, kBytes))
+	t.Assert(pubKey.Verify(uid, msg, sig), "valid SM2 signature must verify")
+
+	let n = Sm2CurveN()
+	let nPlus1 = U256AddRaw(n, U256.One()).val
+	let nMinus1 = U256SubRaw(n, U256.One()).val
+
+	// Out-of-range and degenerate (r, s)
+	t.Assert(!pubKey.Verify(uid, msg, Sm2Signature{ r: U256.Zero(); s: sig.S() }), "r=0 rejected")
+	t.Assert(!pubKey.Verify(uid, msg, Sm2Signature{ r: sig.R(); s: U256.Zero() }), "s=0 rejected")
+	t.Assert(!pubKey.Verify(uid, msg, Sm2Signature{ r: n; s: sig.S() }), "r=n rejected")
+	t.Assert(!pubKey.Verify(uid, msg, Sm2Signature{ r: sig.R(); s: n }), "s=n rejected")
+	t.Assert(!pubKey.Verify(uid, msg, Sm2Signature{ r: nPlus1; s: sig.S() }), "r>n rejected")
+	t.Assert(!pubKey.Verify(uid, msg, Sm2Signature{ r: sig.R(); s: nPlus1 }), "s>n rejected")
+	t.Assert(!pubKey.Verify(uid, msg, Sm2Signature{ r: U256.One(); s: nMinus1 }), "r+s=n rejected")
+
+	// Flipped bits in message, userId, signature r/s, and public key
+	t.Assert(!pubKey.Verify(uid, NegFlipByte(msg, 0, 0x01u8), sig), "flipped msg bit rejected")
+	t.Assert(!pubKey.Verify(NegFlipByte(uid, 0, 0x01u8), msg, sig), "flipped uid bit rejected")
+
+	let rawSig = sig.ToRawBytes()
+	t.Equal(rawSig.Len(), 64)
+	let badRawR = NegFlipByte(rawSig, 31, 0x01u8)
+	let badRawS = NegFlipByte(rawSig, 63, 0x01u8)
+	t.Assert(!pubKey.Verify(uid, msg, t.AssertOk(Sm2Signature.FromRawBytes(badRawR))), "flipped sig.r rejected")
+	t.Assert(!pubKey.Verify(uid, msg, t.AssertOk(Sm2Signature.FromRawBytes(badRawS))), "flipped sig.s rejected")
+
+	let otherPriv = t.AssertOk(Sm2PrivateKey.FromBytes(kBytes))
+	t.Assert(!otherPriv.PublicKey().Verify(uid, msg, sig), "wrong valid pubkey rejected")
+	let badPk = Sm2PublicKey{ x: U256AddRaw(pubKey.x, U256.One()).val; y: pubKey.y }
+	t.Assert(!badPk.Verify(uid, msg, sig), "flipped pubkey rejected")
+
+	// Raw 64-byte codec negative cases
+	for bl in [0, 63, 65] {
+		t.Equal(t.AssertErr(Sm2Signature.FromRawBytes(NegPatternBytes(bl, 1))).kind, .InvalidSignature)
+	}
+	let rawRN = NegCloneBytes(n.ToBeBytes())
+	rawRN.AppendSlice(U256.One().ToBeBytes().AsSlice())
+	let rawSN = NegCloneBytes(U256.One().ToBeBytes())
+	rawSN.AppendSlice(n.ToBeBytes().AsSlice())
+	t.Equal(t.AssertErr(Sm2Signature.FromRawBytes(rawRN)).kind, .InvalidSignature)
+	t.Equal(t.AssertErr(Sm2Signature.FromRawBytes(rawSN)).kind, .InvalidSignature)
+
+	// DER codec round-trip + strict rejection of malformed encodings
+	let der = sig.ToDerBytes()
+	t.Assert(pubKey.Verify(uid, msg, t.AssertOk(Sm2Signature.FromDerBytes(der))), "DER round-trip signature verifies")
+	let derTrailing = NegCloneBytes(der)
+	derTrailing.Push(0x00u8)
+	t.Equal(t.AssertErr(Sm2Signature.FromDerBytes(derTrailing)).kind, .InvalidSignature)
+	t.Equal(t.AssertErr(Sm2Signature.FromDerBytes(NegFlipByte(der, 0, 0x01u8))).kind, .InvalidSignature)
+	for badHex in ["300702020001020101", "3006020180020101", "3006020101"] {
+		t.Equal(t.AssertErr(Sm2Signature.FromDerBytes(t.AssertOk(HexToBytes(badHex)))).kind, .InvalidSignature)
+	}
+}
+
+@Test
+fun TestNegativeSm2PointsKeysAndCiphertext(t: ^testing.Test) {
+	let dBytes = t.AssertOk(HexToBytes("3945208f7b2144b13f36e38ac6d39f95889393692860b51a42fb81ef4df7c5b8"))
+	let priv = t.AssertOk(Sm2PrivateKey.FromBytes(dBytes))
+	let pubKey = priv.PublicKey()
+	let p = Sm2CurveP()
+	let n = Sm2CurveN()
+
+	// Infinity, off-curve, and >= p coordinate pubkeys
+	let badKeys: List[Sm2PublicKey] = [
+		Sm2PublicKey{ x: U256.Zero(); y: U256.Zero() },
+		Sm2PublicKey{ x: U256.One(); y: U256.One() },
+		Sm2PublicKey{ x: Sm2CurveGx(); y: U256AddRaw(Sm2CurveGy(), U256.One()).val },
+		Sm2PublicKey{ x: p; y: Sm2CurveGy() },
+		Sm2PublicKey{ x: Sm2CurveGx(); y: p },
+	]
+	for bk in badKeys {
+		t.Assert(!bk.IsValid(), "invalid point must fail IsValid")
+		t.Equal(t.AssertErr(Sm2PrivateKey.FromBytesWithPublicKey(dBytes, bk)).kind, .InvalidKey)
+		t.Equal(t.AssertErr(ComputeZA(Sm2DefaultUserId(), bk)).kind, .InvalidKey)
+		t.Equal(t.AssertErr(Sm2Encrypt(bk, StringToBytes("hi"), .C1C3C2)).kind, .InvalidKey)
+	}
+
+	// Public key byte decoding rejections (bad length, bad prefix, x >= p, non-residue compressed)
+	for l in [0, 1, 32, 34, 64, 66] {
+		t.Equal(t.AssertErr(Sm2PublicKey.FromBytes(NegPatternBytes(l, 2))).kind, .InvalidKey)
+	}
+	let compXEqP: List[U8] = [0x02u8]
+	compXEqP.AppendSlice(p.ToBeBytes().AsSlice())
+	t.Equal(t.AssertErr(Sm2PublicKey.FromBytes(compXEqP)).kind, .InvalidKey)
+
+	let badPrefix = NegCloneBytes(pubKey.ToBytes())
+	badPrefix.Set(0, 0x05u8)
+	t.Equal(t.AssertErr(Sm2PublicKey.FromBytes(badPrefix)).kind, .InvalidKey)
+
+	var nonResidueRejects: I64 = 0
+	var xProbe: I64 = 1
+	for xProbe <= 16 {
+		let comp: List[U8] = [0x02u8]
+		comp.AppendSlice(U256.FromWordsBe(0u64, 0u64, 0u64, xProbe as U64).ToBeBytes().AsSlice())
+		match Sm2PublicKey.FromBytes(comp) {
+			.Ok(pk) => t.Assert(pk.IsValid(), "decompressed key must be on curve")
+			.Err(e) => {
+				t.Equal(e.kind, .InvalidKey)
+				nonResidueRejects += 1
+			}
+		}
+		xProbe += 1
+	}
+	t.Assert(nonResidueRejects > 0, "expected at least one non-residue x in 1..16")
+
+	// Private key boundary rejections: d = 0, d = n - 1, d = n, wrong lengths
+	t.Equal(t.AssertErr(Sm2PrivateKey.FromBytes(U256.Zero().ToBeBytes())).kind, .InvalidKey)
+	t.Equal(t.AssertErr(Sm2PrivateKey.FromBytes(U256SubRaw(n, U256.One()).val.ToBeBytes())).kind, .InvalidKey)
+	t.Equal(t.AssertErr(Sm2PrivateKey.FromBytes(n.ToBeBytes())).kind, .InvalidKey)
+	t.Equal(t.AssertErr(Sm2PrivateKey.FromBytes(NegPatternBytes(31, 1))).kind, .InvalidInput)
+	t.Equal(t.AssertErr(Sm2PrivateKey.FromBytes(NegPatternBytes(33, 1))).kind, .InvalidInput)
+
+	// SM2 encrypt/decrypt negative cases for C1C3C2 and C1C2C3
+	t.Equal(t.AssertErr(pubKey.Encrypt([], .C1C3C2)).kind, .InvalidInput)
+	let pt = StringToBytes("sm2-tamper-payload")
+	for mode in [Sm2CipherMode.C1C3C2, Sm2CipherMode.C1C2C3] {
+		let ct = t.AssertOk(pubKey.Encrypt(pt, mode))
+		t.Equal(t.AssertOk(priv.Decrypt(ct, mode)).AsSlice(), pt.AsSlice())
+		_ = t.AssertErr(priv.Decrypt(NegFlipByte(ct, 10, 0x01u8), mode))
+		t.Equal(t.AssertErr(priv.Decrypt(NegFlipByte(ct, 70, 0x01u8), mode)).kind, .AuthFailed)
+		t.Equal(t.AssertErr(priv.Decrypt(NegFlipByte(ct, ct.Len() - 1, 0x01u8), mode)).kind, .AuthFailed)
+		t.Equal(t.AssertErr(priv.Decrypt(SliceBytes(ct, 0, 97), mode)).kind, .InvalidCiphertext)
+	}
+	t.Equal(t.AssertErr(priv.Decrypt([], .C1C3C2)).kind, .InvalidCiphertext)
+	t.Equal(t.AssertErr(priv.Decrypt([0x05u8], .C1C3C2)).kind, .InvalidCiphertext)
+}
+
+@Test
+fun TestNegativeInvalidKeyIvBlockAndKdfLengths(t: ^testing.Test) {
+	let goodKey = NegPatternBytes(16, 1)
+	let goodIv = NegPatternBytes(16, 2)
+	let goodBlock = NegPatternBytes(16, 3)
+
+	// SM4 invalid key, block, IV, and ciphertext lengths
+	for kl in [0, 1, 15, 17, 32] {
+		let bk = NegPatternBytes(kl, 7)
+		t.Equal(t.AssertErr(Sm4Cipher.New(bk)).kind, .InvalidKey)
+		t.Equal(t.AssertErr(Sm4EcbEncrypt(bk, goodBlock)).kind, .InvalidKey)
+		t.Equal(t.AssertErr(Sm4EcbDecrypt(bk, goodBlock)).kind, .InvalidKey)
+		t.Equal(t.AssertErr(Sm4CbcEncrypt(bk, goodIv, goodBlock)).kind, .InvalidKey)
+		t.Equal(t.AssertErr(Sm4CbcDecrypt(bk, goodIv, goodBlock)).kind, .InvalidKey)
+		t.Equal(t.AssertErr(Sm4CtrCrypt(bk, goodIv, goodBlock)).kind, .InvalidKey)
+		t.Equal(t.AssertErr(Sm4GcmSeal(bk, NegPatternBytes(12, 1), goodBlock, [])).kind, .InvalidKey)
+		t.Equal(t.AssertErr(Sm4GcmOpen(bk, NegPatternBytes(12, 1), NegPatternBytes(32, 1), [])).kind, .InvalidKey)
+	}
+	let cipher = t.AssertOk(Sm4Cipher.New(goodKey))
+	for bl in [0, 15, 17] {
+		let bb = NegPatternBytes(bl, 4)
+		t.Equal(t.AssertErr(cipher.EncryptBlock(bb)).kind, .InvalidInput)
+		t.Equal(t.AssertErr(cipher.DecryptBlock(bb)).kind, .InvalidInput)
+		t.Equal(t.AssertErr(cipher.EncryptBlockRepeated(bb, 1)).kind, .InvalidInput)
+	}
+	t.Equal(t.AssertErr(cipher.EncryptBlockRepeated(goodBlock, -1)).kind, .InvalidInput)
+	let dst16 = NegPatternBytes(16, 0)
+	t.Equal(t.AssertErr(cipher.EncryptBlockInto(dst16, -1, goodBlock, 0)).kind, .InvalidInput)
+	t.Equal(t.AssertErr(cipher.EncryptBlockInto(dst16, 1, goodBlock, 0)).kind, .InvalidInput)
+	t.Equal(t.AssertErr(cipher.DecryptBlockInto(dst16, 0, goodBlock, 1)).kind, .InvalidInput)
+	for il in [0, 12, 15, 17] {
+		let bi = NegPatternBytes(il, 5)
+		t.Equal(t.AssertErr(Sm4CbcEncrypt(goodKey, bi, goodBlock)).kind, .InvalidInput)
+		t.Equal(t.AssertErr(Sm4CbcDecrypt(goodKey, bi, goodBlock)).kind, .InvalidInput)
+		t.Equal(t.AssertErr(Sm4CtrCrypt(goodKey, bi, goodBlock)).kind, .InvalidInput)
+	}
+	for cl in [0, 1, 15, 17, 31] {
+		let bc = NegPatternBytes(cl, 6)
+		t.Equal(t.AssertErr(Sm4EcbDecrypt(goodKey, bc)).kind, .InvalidCiphertext)
+		t.Equal(t.AssertErr(Sm4CbcDecrypt(goodKey, goodIv, bc)).kind, .InvalidCiphertext)
+	}
+
+	// PKCS#7 bad block size and bad padding bytes
+	t.Equal(t.AssertErr(Pkcs7Pad(goodBlock, 0)).kind, .InvalidInput)
+	t.Equal(t.AssertErr(Pkcs7Pad(goodBlock, 256)).kind, .InvalidInput)
+	t.Equal(t.AssertErr(Pkcs7Unpad(NegPatternBytes(16, 0), 0)).kind, .InvalidCiphertext)
+	let zeroPad = NegPatternBytes(16, 1)
+	zeroPad.Set(15, 0u8)
+	t.Equal(t.AssertErr(Pkcs7Unpad(zeroPad, 16)).kind, .InvalidCiphertext)
+	let overPad = NegPatternBytes(16, 1)
+	overPad.Set(15, 17u8)
+	t.Equal(t.AssertErr(Pkcs7Unpad(overPad, 16)).kind, .InvalidCiphertext)
+	let mismatchPad = NegPatternBytes(16, 1)
+	mismatchPad.Set(14, 0x03u8)
+	mismatchPad.Set(15, 0x02u8)
+	t.Equal(t.AssertErr(Pkcs7Unpad(mismatchPad, 16)).kind, .InvalidCiphertext)
+
+	// PBKDF2, HKDF, and HexToBytes invalid inputs
+	t.Equal(t.AssertErr(Pbkdf2Sm3(goodKey, goodIv, 0, 32)).kind, .InvalidInput)
+	t.Equal(t.AssertErr(Pbkdf2Sm3(goodKey, goodIv, -5, 32)).kind, .InvalidInput)
+	t.Equal(t.AssertErr(Pbkdf2Sm3(goodKey, goodIv, 1, -1)).kind, .InvalidInput)
+	t.Equal(t.AssertErr(HkdfExpandSm3(NegPatternBytes(31, 1), [], 32)).kind, .InvalidKey)
+	t.Equal(t.AssertErr(HkdfExpandSm3(NegPatternBytes(32, 1), [], -1)).kind, .InvalidInput)
+	t.Equal(t.AssertErr(HkdfExpandSm3(NegPatternBytes(32, 1), [], 255 * 32 + 1)).kind, .InvalidInput)
+	t.Equal(t.AssertErr(HexToBytes("abc")).kind, .InvalidInput)
+	t.Equal(t.AssertErr(HexToBytes("zz")).kind, .InvalidInput)
+}
+
+@Test
+fun TestSm3BoundaryStreamingChunkedDifferential(t: ^testing.Test) {
+	let lens: List[I64] = [
+		0, 1, 2, 54, 55, 56, 57, 63, 64, 65, 119, 120, 127, 128, 129, 191, 192, 511, 512, 1025,
+	]
+	let chunkSizes: List[I64] = [1, 7, 13, 64]
+	var reusable = Sm3Hasher.New()
+
+	for n in lens {
+		let data = NegPatternBytes(n, n + 3)
+		let expected = Sm3Sum(data)
+		let expectedHex = Sm3Hex(data)
+		t.Equal(BytesToHex(expected), expectedHex)
+
+		for step in chunkSizes {
+			var h = Sm3Hasher.New()
+			var off: I64 = 0
+			for off < n {
+				let end = if off + step < n { off + step } else { n }
+				h.WriteSlice(data.AsSlice()[off..end])
+				// Non-mutating Finalize mid-stream must not perturb final digest
+				if off == 0 {
+					_ = h.Finalize()
+				}
+				off = end
+			}
+			t.Equal(h.Finalize().AsSlice(), expected.AsSlice())
+			t.Equal(h.FinalizeHex(), expectedHex)
+		}
+
+		// Reset() reuse parity and Clone() independence
+		reusable.Reset()
+		let mid = n / 2
+		reusable.WriteSlice(data.AsSlice()[0..mid])
+		var cloned = reusable.Clone()
+		reusable.WriteSlice(data.AsSlice()[mid..n])
+		t.Equal(reusable.Finalize().AsSlice(), expected.AsSlice())
+		cloned.WriteString("divergent-tail")
+		t.Assert(!ConstantTimeEqual(cloned.Finalize(), expected), "cloned hasher must diverge independently")
+	}
+
+	// HMAC-SM3 across key lengths and tamper rejection
+	let hmacKeyLens: List[I64] = [0, 1, 32, 64, 65, 128]
+	let msg = NegPatternBytes(137, 11)
+	for kl in hmacKeyLens {
+		let k = NegPatternBytes(kl, 19)
+		let tag = HmacSm3(k, msg)
+		t.Assert(VerifyHmacSm3(k, msg, tag), "valid HMAC-SM3 must verify")
+		t.Assert(!VerifyHmacSm3(k, msg, NegFlipByte(tag, 0, 0x01u8)), "tampered HMAC tag rejected")
+		t.Assert(!VerifyHmacSm3(k, msg, SliceBytes(tag, 0, 31)), "truncated HMAC tag rejected")
+		t.Assert(!VerifyHmacSm3(k, NegFlipByte(msg, 0, 0x01u8), tag), "tampered HMAC msg rejected")
+	}
+}

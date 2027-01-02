@@ -35,7 +35,7 @@ Add `gm` to your `lin.toml`:
 
 ```toml
 [dependencies]
-"lin-community/gm" = "0.3.1"
+"lin-community/gm" = "0.3.7"
 ```
 
 ## Quick Start
@@ -80,16 +80,37 @@ let recovered = try priv.Decrypt(ct, .C1C3C2)
 - **SM2 secret zeroization**: `Sm2PrivateKey.Zeroize()` clears `d` and stored public-key coordinates in place. `Sm2SignCore`/`Sm2EncryptCore` zeroize temporary scalar `k` and derived secret intermediates (`d + 1` inverse, `r*d`, shared-secret `x2`/`y2`/`Z`/KDF mask) via deferred zeroization on all return paths; `Sm2RandomScalar` clears the raw OS CSPRNG buffer via `std.crypto.Zeroize` (volatile byte stores); `Sm2Decrypt` clears its private-key copy and shared-secret intermediates. Byte zeroization is wrapped in `@Inline(false)` `ZeroizeSensitiveBytes`, and U256 zeroization clears all four limbs explicitly.
 - **Side-channel model and known limitations**: This package is pure Lin with no inline assembly, OS secure-memory/`mlock`, or guaranteed elimination-proof stack/register wiping. Compiler optimizations may still introduce branches, spill secrets to stack/registers, or copy values; GC/allocator moves and heap copies of `List[U8]`/`List[JacPoint]` tables are not controllable. Hardware microarchitectural channels (cache-timing on limb/table accesses, power/EM, fault injection) and the Lin runtime's memory management are out of scope and not formally audited. Public-input validation branches (`Sm2Verify`, DER/point/key range checks, and error paths for degenerate signatures/ciphertexts) remain and are not secret-dependent; callers should still treat signing/decryption error-return timing as observable. For high-assurance production use, prefer a vetted native cryptographic module or HSM.
 
+## Benchmarks (Lin 0.22.0, `aarch64-macos`, `--opt speed`)
+
+Measured with `lin bench --opt speed --time 100ms --samples 3 .`:
+
+| Benchmark | Median | Throughput | Allocs/op |
+| --- | ---: | ---: | ---: |
+| `BenchSm3_1KB` | 35.4 us | 27.6 MB/s | 0 |
+| `BenchSm3_64KB` | 1.6 ms | 39.2 MB/s | 0 |
+| `BenchHmacSm3_1KB` | 55.2 us | 17.7 MB/s | 0 |
+| `BenchSm4EcbEncrypt_1KB` | 33.9 us | 28.8 MB/s | 2 |
+| `BenchSm4EcbEncrypt_64KB` | 1.7 ms | 37.1 MB/s | 2 |
+| `BenchSm4CtrCrypt_1KB` | 42.7 us | 22.9 MB/s | 2 |
+| `BenchSm4GcmSeal_1KB` | 41.9 us | 23.3 MB/s | 2 |
+| `BenchSm4GcmSeal_64KB` | 1.4 ms | 44.9 MB/s | 2 |
+| `BenchSm4GcmOpen_1KB` | 38.1 us | 25.6 MB/s | 2 |
+| `BenchSm2ScalarBaseMult` | 833.4 us | — | 0 |
+| `BenchSm2SignWithK` | 595.3 us | — | 0 |
+| `BenchSm2Verify` | 950.6 us | — | 0 |
+
 ## Verification & Testing
 
-Run all quality gates locally (Lin `>=0.22.0`):
+Run all quality gates locally (Lin `0.22.0`):
 
 ```bash
 lin fmt --check .
-lin check --deny-warnings .
+lin check --deny-warnings --include-tests .
 lin test --no-cache -v .
+lin test --no-cache --opt speed -v .
 lin test --no-cache --race -v .
-lin bench .
+lin test --no-cache --ubsan -v .
+lin bench --opt speed .
 ```
 
 Tests verify official vectors from GM/T 0004-2012 (SM3), GM/T 0002-2012 (SM4 1-round & 1,000,000-round), RFC 8998 Appendix A.1 (SM4-GCM), and GB/T 32918.5-2017 / GM/T 0003.5 (SM2 `ZA`, signing, and encryption), plus SM4-GCM length/AAD/truncated-tag parity against the internal GF(2^128)/GHASH helpers.
