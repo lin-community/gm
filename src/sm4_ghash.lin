@@ -1,0 +1,320 @@
+// ===== SM4-GCM (RFC 8998 / NIST SP 800-38D) =====
+
+import core.bits
+import core.cpu
+import core.mem
+
+struct Gf128 {
+	hi: U64
+	lo: U64
+}
+
+@Inline
+fun ReadBeU64(buf: List[U8], off: I64) -> U64 {
+	let hi = ReadBeU32(buf, off) as U64
+	let lo = ReadBeU32(buf, off + 4) as U64
+	(hi << 32) | lo
+}
+
+@Inline
+fun PushBeU64(out: List[U8], v: U64) {
+	PushBeU32(out, ((v >> 32) & (0xFFFFFFFF as U64)) as U32)
+	PushBeU32(out, (v & (0xFFFFFFFF as U64)) as U32)
+}
+
+@Inline
+fun Gf128FromBytes(buf: List[U8], off: I64) -> Gf128 {
+	Gf128{ hi: ReadBeU64(buf, off); lo: ReadBeU64(buf, off + 8) }
+}
+
+fun Gf128ToBytes(v: Gf128) -> List[U8] {
+	let out = List[U8].WithCapacity(16)
+	PushBeU64(out, v.hi)
+	PushBeU64(out, v.lo)
+	out
+}
+
+// NIST SP 800-38D §6.3: GF(2^128) reduction polynomial R = 0xE1 || 0^120 (x^128 + x^7 + x^2 + x + 1)
+const GCM_REDUCTION_POLY: U64 = 0xE100000000000000 as U64
+const GCM_RED4_BIT0: U64 = 0x1c20000000000000 as U64
+const GCM_RED4_BIT1: U64 = 0x3840000000000000 as U64
+const GCM_RED4_BIT2: U64 = 0x7080000000000000 as U64
+const GCM_RED4_BIT3: U64 = 0xE100000000000000 as U64
+
+/// Returns `true` when hardware carry-less multiply (`PCLMULQDQ` / `PMULL`) is available.
+@NoGC
+fun Sm4GcmClmulSupported() -> Bool {
+	(BuildTarget.ARCH == .X86_64 && cpu.Has(.Pclmulqdq)) || (BuildTarget.ARCH == .AArch64 && cpu.Has(.Pmull))
+}
+
+/// Reflected GF(2^128) GHASH multiply via Gueron's 3-CLMUL Karatsuba algorithm.
+@NoGC
+@Inline
+fun Sm4GhashMulClmul(var yLo: U64, var yHi: U64, hLo: U64, hHi: U64, hXor: U64) {
+	var t0Lo: U64 = 0u64
+	var t0Hi: U64 = 0u64
+	var t1Lo: U64 = 0u64
+	var t1Hi: U64 = 0u64
+	var t2Lo: U64 = 0u64
+	var t2Hi: U64 = 0u64
+	// SAFETY: Output pointers refer to stack-local `U64` variables; caller guards with `Sm4GcmClmulSupported()`.
+	unsafe {
+		cpu.Clmul64(yLo, hLo, &t0Lo, &t0Hi)
+		cpu.Clmul64(yHi, hHi, &t1Lo, &t1Hi)
+		cpu.Clmul64(yLo ^ yHi, hXor, &t2Lo, &t2Hi)
+	}
+	let mLo = t2Lo ^ t0Lo ^ t1Lo
+	let mHi = t2Hi ^ t0Hi ^ t1Hi
+	let p0 = t0Lo
+	let p1 = t0Hi ^ mLo
+	let p2 = t1Lo ^ mHi
+	let p3 = t1Hi
+
+	let r3 = (p3 << 1u64) | (p2 >> 63u64)
+	let r2 = (p2 << 1u64) | (p1 >> 63u64)
+	let r1 = (p1 << 1u64) | (p0 >> 63u64)
+	let r0 = p0 << 1u64
+
+	let a1 = r1 ^ (r0 << 63u64) ^ (r0 << 62u64) ^ (r0 << 57u64)
+	let a2 = r2 ^ r0 ^ (r0 >> 1u64) ^ (r0 >> 2u64) ^ (r0 >> 7u64)
+	yLo = a2 ^ (a1 << 63u64) ^ (a1 << 62u64) ^ (a1 << 57u64)
+	yHi = r3 ^ a1 ^ (a1 >> 1u64) ^ (a1 >> 2u64) ^ (a1 >> 7u64)
+}
+
+fun Gf128Shift1(v: Gf128) -> Gf128 {
+	let lsb = v.lo & (1 as U64)
+	let mask = 0 as U64 - lsb
+	Gf128{
+		hi: (v.hi >> 1) ^ (GCM_REDUCTION_POLY & mask)
+		lo: (v.lo >> 1) | (v.hi << 63)
+	}
+}
+
+/// 16-entry Shoup 4-bit table for fixed GHASH multiplier `h` (portable constant-time fallback).
+struct GfTable {
+	hi: Array[U64, 16]
+	lo: Array[U64, 16]
+}
+
+fun GfTableFromH(h: Gf128) -> GfTable {
+	let s1 = Gf128Shift1(h)
+	let s2 = Gf128Shift1(s1)
+	let s3 = Gf128Shift1(s2)
+	var th: Array[U64, 16] = Array.Zero()
+	var tl: Array[U64, 16] = Array.Zero()
+	var n: I64 = 0
+	for n < 16 {
+		var hi: U64 = 0 as U64
+		var lo: U64 = 0 as U64
+		if (n & 8) != 0 {
+			hi = hi ^ h.hi
+			lo = lo ^ h.lo
+		}
+		if (n & 4) != 0 {
+			hi = hi ^ s1.hi
+			lo = lo ^ s1.lo
+		}
+		if (n & 2) != 0 {
+			hi = hi ^ s2.hi
+			lo = lo ^ s2.lo
+		}
+		if (n & 1) != 0 {
+			hi = hi ^ s3.hi
+			lo = lo ^ s3.lo
+		}
+		th.Set(n, hi)
+		tl.Set(n, lo)
+		n += 1
+	}
+	GfTable{ hi: th; lo: tl }
+}
+
+/// Branchless constant-time GF(2^128) multiplication by fixed multiplier using the 4-bit linear basis.
+fun Gf128MulTable(x: Gf128, t: GfTable) -> Gf128 {
+	let h0Hi = t.hi[8]
+	let h0Lo = t.lo[8]
+	let h1Hi = t.hi[4]
+	let h1Lo = t.lo[4]
+	let h2Hi = t.hi[2]
+	let h2Lo = t.lo[2]
+	let h3Hi = t.hi[1]
+	let h3Lo = t.lo[1]
+	var zHi: U64 = 0u64
+	var zLo: U64 = 0u64
+	var w = x.lo
+	var k: I64 = 0
+	for k < 16 {
+		let m0 = 0u64 - (zLo & 1u64)
+		let m1 = 0u64 - ((zLo >> 1) & 1u64)
+		let m2 = 0u64 - ((zLo >> 2) & 1u64)
+		let m3 = 0u64 - ((zLo >> 3) & 1u64)
+		let redHi = (GCM_RED4_BIT0 & m0) ^ (GCM_RED4_BIT1 & m1) ^ (GCM_RED4_BIT2 & m2) ^ (GCM_RED4_BIT3 & m3)
+		zLo = (zLo >> 4) | (zHi << 60)
+		zHi = (zHi >> 4) ^ redHi
+		let b0 = 0u64 - (w & 1u64)
+		let b1 = 0u64 - ((w >> 1) & 1u64)
+		let b2 = 0u64 - ((w >> 2) & 1u64)
+		let b3 = 0u64 - ((w >> 3) & 1u64)
+		w = w >> 4
+		zHi = zHi ^ (h3Hi & b0) ^ (h2Hi & b1) ^ (h1Hi & b2) ^ (h0Hi & b3)
+		zLo = zLo ^ (h3Lo & b0) ^ (h2Lo & b1) ^ (h1Lo & b2) ^ (h0Lo & b3)
+		k += 1
+	}
+	w = x.hi
+	k = 0
+	for k < 16 {
+		let m0 = 0u64 - (zLo & 1u64)
+		let m1 = 0u64 - ((zLo >> 1) & 1u64)
+		let m2 = 0u64 - ((zLo >> 2) & 1u64)
+		let m3 = 0u64 - ((zLo >> 3) & 1u64)
+		let redHi = (GCM_RED4_BIT0 & m0) ^ (GCM_RED4_BIT1 & m1) ^ (GCM_RED4_BIT2 & m2) ^ (GCM_RED4_BIT3 & m3)
+		zLo = (zLo >> 4) | (zHi << 60)
+		zHi = (zHi >> 4) ^ redHi
+		let b0 = 0u64 - (w & 1u64)
+		let b1 = 0u64 - ((w >> 1) & 1u64)
+		let b2 = 0u64 - ((w >> 2) & 1u64)
+		let b3 = 0u64 - ((w >> 3) & 1u64)
+		w = w >> 4
+		zHi = zHi ^ (h3Hi & b0) ^ (h2Hi & b1) ^ (h1Hi & b2) ^ (h0Hi & b3)
+		zLo = zLo ^ (h3Lo & b0) ^ (h2Lo & b1) ^ (h1Lo & b2) ^ (h0Lo & b3)
+		k += 1
+	}
+	Gf128{ hi: zHi; lo: zLo }
+}
+
+fun GhashUpdateBytes(yIn: Gf128, t: GfTable, data: List[U8]) -> Gf128 {
+	GhashUpdateSlice(yIn, t, data, data.Len())
+}
+
+fun GhashUpdateSlice(yIn: Gf128, t: GfTable, data: List[U8], dataLen: I64) -> Gf128 {
+	var y = yIn
+	var off: I64 = 0
+	for off + 16 <= dataLen {
+		let blk = Gf128FromBytes(data, off)
+		y = Gf128MulTable(Gf128{ hi: y.hi ^ blk.hi; lo: y.lo ^ blk.lo }, t)
+		off += 16
+	}
+	if off < dataLen {
+		var hi: U64 = 0 as U64
+		var lo: U64 = 0 as U64
+		var i: I64 = 0
+		for off + i < dataLen {
+			let b = data[off + i] as U64
+			if i < 8 {
+				hi = hi | (b << ((56 - i * 8) as U64))
+			} else {
+				lo = lo | (b << ((120 - i * 8) as U64))
+			}
+			i += 1
+		}
+		y = Gf128MulTable(Gf128{ hi: y.hi ^ hi; lo: y.lo ^ lo }, t)
+	}
+	y
+}
+
+fun GhashUpdateSliceClmul(yIn: Gf128, hLo: U64, hHi: U64, hXor: U64, data: List[U8], dataLen: I64) -> Gf128 {
+	var yLo = yIn.lo
+	var yHi = yIn.hi
+	var off: I64 = 0
+	if dataLen >= 16 {
+		fixed (data) {
+			// SAFETY: `data` is pinned by `fixed`; `dataLen <= data.Len()` and subtraction guard `dataLen - off >= 16` ensures valid 16-byte reads.
+			unsafe {
+				let dp = data.AsPtr()
+				for dataLen - off >= 16 {
+					yHi ^= LoadBeU64Ptr(dp, off)
+					yLo ^= LoadBeU64Ptr(dp, off + 8)
+					Sm4GhashMulClmul(var yLo, var yHi, hLo, hHi, hXor)
+					off += 16
+				}
+			}
+		}
+	}
+	if off < dataLen {
+		var hi: U64 = 0u64
+		var lo: U64 = 0u64
+		var i: I64 = 0
+		for i < dataLen - off {
+			let b = data[off + i] as U64
+			if i < 8 {
+				hi = hi | (b << ((56 - i * 8) as U64))
+			} else {
+				lo = lo | (b << ((120 - i * 8) as U64))
+			}
+			i += 1
+		}
+		yHi ^= hi
+		yLo ^= lo
+		Sm4GhashMulClmul(var yLo, var yHi, hLo, hHi, hXor)
+	}
+	Gf128{ hi: yHi; lo: yLo }
+}
+
+fun GhashTable(t: GfTable, aad: List[U8], ct: List[U8]) -> Gf128 {
+	var y = Gf128{ hi: 0 as U64; lo: 0 as U64 }
+	y = GhashUpdateBytes(y, t, aad)
+	y = GhashUpdateBytes(y, t, ct)
+	let aadBits = aad.Len() as U64 * 8 as U64
+	let ctBits = ct.Len() as U64 * 8 as U64
+	Gf128MulTable(Gf128{ hi: y.hi ^ aadBits; lo: y.lo ^ ctBits }, t)
+}
+
+/// Batched hardware-accelerated GHASH over `data` using `core.cpu.GhashBlocksPow4`
+/// (with automatic portable fallback when PMULL/PCLMULQDQ is unavailable).
+// SAFETY: Caller guarantees `yHiPtr`, `yLoPtr`, and 8-element `hPowPtr` are valid.
+@NoGC
+unsafe fun Sm4GhashUpdatePow4(yHiPtr: *U64, yLoPtr: *U64, hPowPtr: *U64, data: Slice[U8]) {
+	let n = data.Len()
+	let fullBlocks = n / 16
+	let off = fullBlocks * 16
+	// SAFETY: Caller guarantees `yHiPtr`, `yLoPtr`, and 8-element `hPowPtr` are valid; `fixed` pins `data`.
+	unsafe {
+		if fullBlocks > 0 {
+			fixed (data) {
+				cpu.GhashBlocksPow4(yHiPtr, yLoPtr, hPowPtr, data.AsPtr(), fullBlocks)
+			}
+		}
+		if off < n {
+			var tail: Array[U8, 16] = Array.Zero()
+			var i: I64 = 0
+			for off + i < n {
+				tail[i] = data[off + i]
+				i += 1
+			}
+			cpu.GhashBlocksPow4(yHiPtr, yLoPtr, hPowPtr, tail.AsPtr(), 1)
+		}
+	}
+}
+
+/// Computes GHASH(H, aad, ct) via batched 4-block aggregated `core.cpu.GhashBlocksPow4`.
+fun Sm4GhashComputeSlice(h: Gf128, aad: Slice[U8], ct: Slice[U8]) -> Gf128 {
+	// Pre-shift H left by 1 modulo x^128 + x^127 + x^126 + x^121 + 1 for reflected GHASH.
+	let carry = h.hi >> 63u64
+	var hpHi = (h.hi << 1u64) | (h.lo >> 63u64)
+	var hpLo = h.lo << 1u64
+	if carry != 0u64 {
+		hpHi ^= 0xc200000000000000u64
+		hpLo ^= 1u64
+	}
+	let hPow: Array[U64, 8] = Array.Zero()
+	var yHi: U64 = 0u64
+	var yLo: U64 = 0u64
+	let lenBlk: Array[U8, 16] = Array.Zero()
+	// SAFETY: `hPow` (8 `U64`), `lenBlk` (16 `U8`), and stack locals `yHi`/`yLo` are valid for `GhashPrecomputePow4`/`GhashBlocksPow4`.
+	unsafe {
+		let hpp = hPow.AsPtr()
+		cpu.GhashPrecomputePow4(hpHi, hpLo, hpp)
+		Sm4GhashUpdatePow4(&yHi, &yLo, hpp, aad)
+		Sm4GhashUpdatePow4(&yHi, &yLo, hpp, ct)
+		let lp = lenBlk.AsPtr()
+		bits.WriteU64BE(lp, 0, aad.Len() as U64 * 8u64)
+		bits.WriteU64BE(lp, 8, ct.Len() as U64 * 8u64)
+		cpu.GhashBlocksPow4(&yHi, &yLo, hpp, lp, 1)
+		var zi: I64 = 0
+		for zi < 8 {
+			mem.VolatileWrite[U64](hpp + zi, 0u64)
+			zi += 1
+		}
+	}
+	Gf128{ hi: yHi; lo: yLo }
+}

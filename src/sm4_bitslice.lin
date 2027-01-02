@@ -1,0 +1,438 @@
+//! GM/T 0002-2012 SM4 block cipher, ECB/CBC/CTR modes, PKCS#7 padding,
+//! and RFC 8998 / NIST SP 800-38D SM4-GCM authenticated encryption (AEAD).
+//!
+//! All S-box evaluations use a constant-time Canright normal-basis GF(((2^2)^2)^2)
+//! bitsliced circuit (zero secret-indexed table lookups; immune to cache-timing side channels):
+//! - Single-block / key-schedule path: zero-transpose 4-byte `U32` bitsliced `Sm4Tau`.
+//! - 16-block bulk path (`Sm4Crypt16BlocksPtr`): 8x8 SWAR-transposed `U64` bitsliced kernel
+//!   evaluating 64 SM4 S-boxes simultaneously in pure bitwise registers.
+
+import core.bits
+import core.mem
+
+// NIST SP 800-38D / RFC 8998 SM4-GCM parameters
+const SM4_GCM_NONCE_SIZE: I64 = 12
+const SM4_GCM_TAG_SIZE: I64 = 16
+
+/// Computes an entry of the GM/T 0002-2012 SM4 S-box in constant time via bitsliced GF(((2^2)^2)^2).
+@NoGC
+pub fun Sm4SboxByte(x: U8) -> U8 {
+	(Sm4Tau(x as U32) & 0xFFu32) as U8
+}
+
+@Inline
+@NoGC
+fun Sm4Rotl32(x: U32, n: U32) -> U32 {
+	(x << n) | (x >> (32u32 - n))
+}
+
+/// Constant-time 4-byte SM4 S-box (`tau(a)`) using zero-transpose `U32` bitslicing.
+@Inline
+@NoGC
+fun Sm4Tau(a: U32) -> U32 {
+	let b0 = a & 0x01010101u32
+	let b1 = (a >> 1u32) & 0x01010101u32
+	let b2 = (a >> 2u32) & 0x01010101u32
+	let b3 = (a >> 3u32) & 0x01010101u32
+	let b4 = (a >> 4u32) & 0x01010101u32
+	let b5 = (a >> 5u32) & 0x01010101u32
+	let b6 = (a >> 6u32) & 0x01010101u32
+	let b7 = (a >> 7u32) & 0x01010101u32
+	let u0 = b1 ^ b5 ^ b6 ^ b7
+	let u1 = b3 ^ b4 ^ b5 ^ b6 ^ b7 ^ 0x01010101u32
+	let u2 = b0 ^ b2 ^ b4 ^ b6 ^ b7
+	let u3 = b0 ^ b1 ^ b2 ^ b3 ^ b4 ^ b5 ^ b6 ^ b7 ^ 0x01010101u32
+	let u4 = b0 ^ b2 ^ b4 ^ b5 ^ b7
+	let u5 = b0 ^ b1 ^ b2 ^ b3 ^ b5 ^ b6 ^ b7
+	let u6 = b1 ^ b2 ^ 0x01010101u32
+	let u7 = b0 ^ b1 ^ b4
+	let s3 = u7 ^ u3
+	let s2 = u6 ^ u2
+	let s1 = u5 ^ u1
+	let s0 = u4 ^ u0
+	let sn0 = s0
+	let sn1 = s0 ^ s1
+	let sn2 = s1 ^ s3
+	let sn3 = s0 ^ s2
+	let m1_x1 = u7 ^ u5
+	let m1_x0 = u6 ^ u4
+	let m1_y1 = u3 ^ u1
+	let m1_y0 = u2 ^ u0
+	let m1_t = (m1_x1 ^ m1_x0) & (m1_y1 ^ m1_y0)
+	let m1_p1 = m1_t ^ (m1_x1 & m1_y1)
+	let m1_p0 = m1_t ^ (m1_x0 & m1_y0)
+	let m1_s1 = m1_p0
+	let m1_s0 = m1_p1 ^ m1_p0
+	let m1_ht = (u7 ^ u6) & (u3 ^ u2)
+	let p3 = m1_ht ^ (u7 & u3) ^ m1_s1
+	let p2 = m1_ht ^ (u6 & u2) ^ m1_s0
+	let m1_lt = (u5 ^ u4) & (u1 ^ u0)
+	let p1 = m1_lt ^ (u5 & u1) ^ m1_s1
+	let p0 = m1_lt ^ (u4 & u0) ^ m1_s0
+	let n3 = sn3 ^ p3
+	let n2 = sn2 ^ p2
+	let n1 = sn1 ^ p1
+	let n0 = sn0 ^ p0
+	let is1 = n3 ^ n1
+	let is0 = n2 ^ n0
+	let iht = (n3 ^ n2) & (n1 ^ n0)
+	let in1 = is1 ^ iht ^ (n3 & n1)
+	let in0 = is0 ^ is1 ^ iht ^ (n2 & n0)
+	let it1 = (n1 ^ n0) & (in0 ^ in1)
+	let ni3 = it1 ^ (n1 & in0)
+	let ni2 = it1 ^ (n0 & in1)
+	let it2 = (n3 ^ n2) & (in0 ^ in1)
+	let ni1 = it2 ^ (n3 & in0)
+	let ni0 = it2 ^ (n2 & in1)
+	let m2_x1 = u3 ^ u1
+	let m2_x0 = u2 ^ u0
+	let m2_y1 = ni3 ^ ni1
+	let m2_y0 = ni2 ^ ni0
+	let m2_t = (m2_x1 ^ m2_x0) & (m2_y1 ^ m2_y0)
+	let m2_p1 = m2_t ^ (m2_x1 & m2_y1)
+	let m2_p0 = m2_t ^ (m2_x0 & m2_y0)
+	let m2_s1 = m2_p0
+	let m2_s0 = m2_p1 ^ m2_p0
+	let m2_ht = (u3 ^ u2) & (ni3 ^ ni2)
+	let v7 = m2_ht ^ (u3 & ni3) ^ m2_s1
+	let v6 = m2_ht ^ (u2 & ni2) ^ m2_s0
+	let m2_lt = (u1 ^ u0) & (ni1 ^ ni0)
+	let v5 = m2_lt ^ (u1 & ni1) ^ m2_s1
+	let v4 = m2_lt ^ (u0 & ni0) ^ m2_s0
+	let m3_x1 = u7 ^ u5
+	let m3_x0 = u6 ^ u4
+	let m3_y1 = ni3 ^ ni1
+	let m3_y0 = ni2 ^ ni0
+	let m3_t = (m3_x1 ^ m3_x0) & (m3_y1 ^ m3_y0)
+	let m3_p1 = m3_t ^ (m3_x1 & m3_y1)
+	let m3_p0 = m3_t ^ (m3_x0 & m3_y0)
+	let m3_s1 = m3_p0
+	let m3_s0 = m3_p1 ^ m3_p0
+	let m3_ht = (u7 ^ u6) & (ni3 ^ ni2)
+	let v3 = m3_ht ^ (u7 & ni3) ^ m3_s1
+	let v2 = m3_ht ^ (u6 & ni2) ^ m3_s0
+	let m3_lt = (u5 ^ u4) & (ni1 ^ ni0)
+	let v1 = m3_lt ^ (u5 & ni1) ^ m3_s1
+	let v0 = m3_lt ^ (u4 & ni0) ^ m3_s0
+	let y0 = v0 ^ v4 ^ v6 ^ 0x01010101u32
+	let y1 = v1 ^ v4 ^ v5 ^ 0x01010101u32
+	let y2 = v0 ^ v1 ^ v3 ^ v4 ^ v6 ^ v7
+	let y3 = v2 ^ v3 ^ v4 ^ v6 ^ v7
+	let y4 = v6 ^ v7 ^ 0x01010101u32
+	let y5 = v2 ^ v3
+	let y6 = v0 ^ v3 ^ v4 ^ v5 ^ v7 ^ 0x01010101u32
+	let y7 = v0 ^ v3 ^ v4 ^ 0x01010101u32
+	y0 | (y1 << 1u32) | (y2 << 2u32) | (y3 << 3u32) | (y4 << 4u32) | (y5 << 5u32) | (y6 << 6u32) | (y7 << 7u32)
+}
+
+@Inline
+@NoGC
+fun Sm4LinearL(b: U32) -> U32 {
+	b ^ bits.RotateLeft32(b, 2) ^ bits.RotateLeft32(b, 10) ^ bits.RotateLeft32(b, 18) ^ bits.RotateLeft32(b, 24)
+}
+
+@Inline
+@NoGC
+fun Sm4LinearLPrime(b: U32) -> U32 {
+	b ^ bits.RotateLeft32(b, 13) ^ bits.RotateLeft32(b, 23)
+}
+
+/// Constant-time combined SM4 round transformation `L(tau(x))` (zero table lookups).
+@Inline
+@NoGC
+fun Sm4RoundT(x: U32) -> U32 {
+	Sm4LinearL(Sm4Tau(x))
+}
+
+/// Self-inverse 5-stage SWAR transpose between 32 packed `U64` pairs `(w[i] | w[i+32]<<32)`
+/// and 32 `U64` bit-planes (64 SM4 blocks simultaneously, zero secret-indexed loads).
+// SAFETY: Caller guarantees `ap` points to 32 valid `U64` elements.
+@NoGC
+unsafe fun Sm4Transpose32x64Ptr(ap: *U64) {
+	// SAFETY: Pointer bounds, alignment, and pinned lifetime guaranteed by caller/enclosing fixed block.
+	unsafe {
+		var i: I64 = 0
+		for i < 16 {
+			let t = ((ap[i] >> 16u64) ^ ap[i + 16]) & 0x0000FFFF0000FFFFu64
+			ap[i + 16] ^= t
+			ap[i] ^= t << 16u64
+			i += 1
+		}
+		var base: I64 = 0
+		for base < 32 {
+			i = base
+			for i < base + 8 {
+				let t = ((ap[i] >> 8u64) ^ ap[i + 8]) & 0x00FF00FF00FF00FFu64
+				ap[i + 8] ^= t
+				ap[i] ^= t << 8u64
+				i += 1
+			}
+			base += 16
+		}
+		base = 0
+		for base < 32 {
+			i = base
+			for i < base + 4 {
+				let t = ((ap[i] >> 4u64) ^ ap[i + 4]) & 0x0F0F0F0F0F0F0F0Fu64
+				ap[i + 4] ^= t
+				ap[i] ^= t << 4u64
+				i += 1
+			}
+			base += 8
+		}
+		base = 0
+		for base < 32 {
+			i = base
+			for i < base + 2 {
+				let t = ((ap[i] >> 2u64) ^ ap[i + 2]) & 0x3333333333333333u64
+				ap[i + 2] ^= t
+				ap[i] ^= t << 2u64
+				i += 1
+			}
+			base += 4
+		}
+		i = 0
+		for i < 32 {
+			let t = ((ap[i] >> 1u64) ^ ap[i + 1]) & 0x5555555555555555u64
+			ap[i + 1] ^= t
+			ap[i] ^= t << 1u64
+			i += 2
+		}
+	}
+}
+
+/// Applies the constant-time Canright normal-basis SM4 S-box to 8 contiguous `U64` bit-planes
+/// (`sp[off..off+8]`) for 64 SM4 blocks simultaneously, with zero secret-indexed loads.
+// SAFETY: Caller guarantees `sp[off..off+8]` is valid and writable.
+@NoGC
+unsafe fun Sm4BitsliceSboxByte64(
+	sp: *U64,
+	off: I64,
+	b0: U64,
+	b1: U64,
+	b2: U64,
+	b3: U64,
+	b4: U64,
+	b5: U64,
+	b6: U64,
+	b7: U64,
+) {
+	// SAFETY: `sp[off..off+8]` contract upheld by caller.
+	unsafe {
+		let u0 = b1 ^ b5 ^ b6 ^ b7
+		let u1 = ~(b3 ^ b4 ^ b5 ^ b6 ^ b7)
+		let u2 = b0 ^ b2 ^ b4 ^ b6 ^ b7
+		let u3 = ~(b0 ^ b1 ^ b2 ^ b3 ^ b4 ^ b5 ^ b6 ^ b7)
+		let u4 = b0 ^ b2 ^ b4 ^ b5 ^ b7
+		let u5 = b0 ^ b1 ^ b2 ^ b3 ^ b5 ^ b6 ^ b7
+		let u6 = ~(b1 ^ b2)
+		let u7 = b0 ^ b1 ^ b4
+		let s3 = u7 ^ u3
+		let s2 = u6 ^ u2
+		let s1 = u5 ^ u1
+		let s0 = u4 ^ u0
+		let sn0 = s0
+		let sn1 = s0 ^ s1
+		let sn2 = s1 ^ s3
+		let sn3 = s0 ^ s2
+		let m1_x1 = u7 ^ u5
+		let m1_x0 = u6 ^ u4
+		let m1_y1 = u3 ^ u1
+		let m1_y0 = u2 ^ u0
+		let m1_t = (m1_x1 ^ m1_x0) & (m1_y1 ^ m1_y0)
+		let m1_p1 = m1_t ^ (m1_x1 & m1_y1)
+		let m1_p0 = m1_t ^ (m1_x0 & m1_y0)
+		let m1_s1 = m1_p0
+		let m1_s0 = m1_p1 ^ m1_p0
+		let m1_ht = (u7 ^ u6) & (u3 ^ u2)
+		let p3 = m1_ht ^ (u7 & u3) ^ m1_s1
+		let p2 = m1_ht ^ (u6 & u2) ^ m1_s0
+		let m1_lt = (u5 ^ u4) & (u1 ^ u0)
+		let p1 = m1_lt ^ (u5 & u1) ^ m1_s1
+		let p0 = m1_lt ^ (u4 & u0) ^ m1_s0
+		let n3 = sn3 ^ p3
+		let n2 = sn2 ^ p2
+		let n1 = sn1 ^ p1
+		let n0 = sn0 ^ p0
+		let is1 = n3 ^ n1
+		let is0 = n2 ^ n0
+		let iht = (n3 ^ n2) & (n1 ^ n0)
+		let in1 = is1 ^ iht ^ (n3 & n1)
+		let in0 = is0 ^ is1 ^ iht ^ (n2 & n0)
+		let it1 = (n1 ^ n0) & (in0 ^ in1)
+		let ni3 = it1 ^ (n1 & in0)
+		let ni2 = it1 ^ (n0 & in1)
+		let it2 = (n3 ^ n2) & (in0 ^ in1)
+		let ni1 = it2 ^ (n3 & in0)
+		let ni0 = it2 ^ (n2 & in1)
+		let m2_x1 = u3 ^ u1
+		let m2_x0 = u2 ^ u0
+		let m2_y1 = ni3 ^ ni1
+		let m2_y0 = ni2 ^ ni0
+		let m2_t = (m2_x1 ^ m2_x0) & (m2_y1 ^ m2_y0)
+		let m2_p1 = m2_t ^ (m2_x1 & m2_y1)
+		let m2_p0 = m2_t ^ (m2_x0 & m2_y0)
+		let m2_s1 = m2_p0
+		let m2_s0 = m2_p1 ^ m2_p0
+		let m2_ht = (u3 ^ u2) & (ni3 ^ ni2)
+		let v7 = m2_ht ^ (u3 & ni3) ^ m2_s1
+		let v6 = m2_ht ^ (u2 & ni2) ^ m2_s0
+		let m2_lt = (u1 ^ u0) & (ni1 ^ ni0)
+		let v5 = m2_lt ^ (u1 & ni1) ^ m2_s1
+		let v4 = m2_lt ^ (u0 & ni0) ^ m2_s0
+		let m3_x1 = u7 ^ u5
+		let m3_x0 = u6 ^ u4
+		let m3_y1 = ni3 ^ ni1
+		let m3_y0 = ni2 ^ ni0
+		let m3_t = (m3_x1 ^ m3_x0) & (m3_y1 ^ m3_y0)
+		let m3_p1 = m3_t ^ (m3_x1 & m3_y1)
+		let m3_p0 = m3_t ^ (m3_x0 & m3_y0)
+		let m3_s1 = m3_p0
+		let m3_s0 = m3_p1 ^ m3_p0
+		let m3_ht = (u7 ^ u6) & (ni3 ^ ni2)
+		let v3 = m3_ht ^ (u7 & ni3) ^ m3_s1
+		let v2 = m3_ht ^ (u6 & ni2) ^ m3_s0
+		let m3_lt = (u5 ^ u4) & (ni1 ^ ni0)
+		let v1 = m3_lt ^ (u5 & ni1) ^ m3_s1
+		let v0 = m3_lt ^ (u4 & ni0) ^ m3_s0
+		sp[off + 0] = ~(v0 ^ v4 ^ v6)
+		sp[off + 1] = ~(v1 ^ v4 ^ v5)
+		sp[off + 2] = v0 ^ v1 ^ v3 ^ v4 ^ v6 ^ v7
+		sp[off + 3] = v2 ^ v3 ^ v4 ^ v6 ^ v7
+		sp[off + 4] = ~(v6 ^ v7)
+		sp[off + 5] = v2 ^ v3
+		sp[off + 6] = ~(v0 ^ v3 ^ v4 ^ v5 ^ v7)
+		sp[off + 7] = ~(v0 ^ v3 ^ v4)
+	}
+}
+
+/// Evaluates one full-cipher bitsliced SM4 round across 64 blocks: `dst ^= L(tau(a ^ b ^ c ^ rk))`.
+// SAFETY: Caller guarantees `dst` has 128 `U64` planes (`4 × 32`) and `sp` has 32 `U64` planes.
+@NoGC
+unsafe fun Sm4BitsliceRound64(dst: *U64, dstOff: I64, aOff: I64, bOff: I64, cOff: I64, rkVal: U32, sp: *U64) {
+	// SAFETY: Pointer bounds, alignment, and pinned lifetime guaranteed by caller/enclosing fixed block.
+	unsafe {
+		var byteIdx: I64 = 0
+		for byteIdx < 4 {
+			let off = byteIdx * 8
+			let rkByte = (rkVal >> (off as U32)) & 0xFFu32
+			let k0 = 0u64 - (rkByte & 1u32) as U64
+			let k1 = 0u64 - ((rkByte >> 1u32) & 1u32) as U64
+			let k2 = 0u64 - ((rkByte >> 2u32) & 1u32) as U64
+			let k3 = 0u64 - ((rkByte >> 3u32) & 1u32) as U64
+			let k4 = 0u64 - ((rkByte >> 4u32) & 1u32) as U64
+			let k5 = 0u64 - ((rkByte >> 5u32) & 1u32) as U64
+			let k6 = 0u64 - ((rkByte >> 6u32) & 1u32) as U64
+			let k7 = 0u64 - ((rkByte >> 7u32) & 1u32) as U64
+			Sm4BitsliceSboxByte64(
+				sp,
+				off,
+				dst[aOff + off + 0] ^ dst[bOff + off + 0] ^ dst[cOff + off + 0] ^ k0,
+				dst[aOff + off + 1] ^ dst[bOff + off + 1] ^ dst[cOff + off + 1] ^ k1,
+				dst[aOff + off + 2] ^ dst[bOff + off + 2] ^ dst[cOff + off + 2] ^ k2,
+				dst[aOff + off + 3] ^ dst[bOff + off + 3] ^ dst[cOff + off + 3] ^ k3,
+				dst[aOff + off + 4] ^ dst[bOff + off + 4] ^ dst[cOff + off + 4] ^ k4,
+				dst[aOff + off + 5] ^ dst[bOff + off + 5] ^ dst[cOff + off + 5] ^ k5,
+				dst[aOff + off + 6] ^ dst[bOff + off + 6] ^ dst[cOff + off + 6] ^ k6,
+				dst[aOff + off + 7] ^ dst[bOff + off + 7] ^ dst[cOff + off + 7] ^ k7,
+			)
+			byteIdx += 1
+		}
+		dst[dstOff + 0] ^= sp[0] ^ sp[30] ^ sp[22] ^ sp[14] ^ sp[8]
+		dst[dstOff + 1] ^= sp[1] ^ sp[31] ^ sp[23] ^ sp[15] ^ sp[9]
+		dst[dstOff + 2] ^= sp[2] ^ sp[0] ^ sp[24] ^ sp[16] ^ sp[10]
+		dst[dstOff + 3] ^= sp[3] ^ sp[1] ^ sp[25] ^ sp[17] ^ sp[11]
+		dst[dstOff + 4] ^= sp[4] ^ sp[2] ^ sp[26] ^ sp[18] ^ sp[12]
+		dst[dstOff + 5] ^= sp[5] ^ sp[3] ^ sp[27] ^ sp[19] ^ sp[13]
+		dst[dstOff + 6] ^= sp[6] ^ sp[4] ^ sp[28] ^ sp[20] ^ sp[14]
+		dst[dstOff + 7] ^= sp[7] ^ sp[5] ^ sp[29] ^ sp[21] ^ sp[15]
+		dst[dstOff + 8] ^= sp[8] ^ sp[6] ^ sp[30] ^ sp[22] ^ sp[16]
+		dst[dstOff + 9] ^= sp[9] ^ sp[7] ^ sp[31] ^ sp[23] ^ sp[17]
+		dst[dstOff + 10] ^= sp[10] ^ sp[8] ^ sp[0] ^ sp[24] ^ sp[18]
+		dst[dstOff + 11] ^= sp[11] ^ sp[9] ^ sp[1] ^ sp[25] ^ sp[19]
+		dst[dstOff + 12] ^= sp[12] ^ sp[10] ^ sp[2] ^ sp[26] ^ sp[20]
+		dst[dstOff + 13] ^= sp[13] ^ sp[11] ^ sp[3] ^ sp[27] ^ sp[21]
+		dst[dstOff + 14] ^= sp[14] ^ sp[12] ^ sp[4] ^ sp[28] ^ sp[22]
+		dst[dstOff + 15] ^= sp[15] ^ sp[13] ^ sp[5] ^ sp[29] ^ sp[23]
+		dst[dstOff + 16] ^= sp[16] ^ sp[14] ^ sp[6] ^ sp[30] ^ sp[24]
+		dst[dstOff + 17] ^= sp[17] ^ sp[15] ^ sp[7] ^ sp[31] ^ sp[25]
+		dst[dstOff + 18] ^= sp[18] ^ sp[16] ^ sp[8] ^ sp[0] ^ sp[26]
+		dst[dstOff + 19] ^= sp[19] ^ sp[17] ^ sp[9] ^ sp[1] ^ sp[27]
+		dst[dstOff + 20] ^= sp[20] ^ sp[18] ^ sp[10] ^ sp[2] ^ sp[28]
+		dst[dstOff + 21] ^= sp[21] ^ sp[19] ^ sp[11] ^ sp[3] ^ sp[29]
+		dst[dstOff + 22] ^= sp[22] ^ sp[20] ^ sp[12] ^ sp[4] ^ sp[30]
+		dst[dstOff + 23] ^= sp[23] ^ sp[21] ^ sp[13] ^ sp[5] ^ sp[31]
+		dst[dstOff + 24] ^= sp[24] ^ sp[22] ^ sp[14] ^ sp[6] ^ sp[0]
+		dst[dstOff + 25] ^= sp[25] ^ sp[23] ^ sp[15] ^ sp[7] ^ sp[1]
+		dst[dstOff + 26] ^= sp[26] ^ sp[24] ^ sp[16] ^ sp[8] ^ sp[2]
+		dst[dstOff + 27] ^= sp[27] ^ sp[25] ^ sp[17] ^ sp[9] ^ sp[3]
+		dst[dstOff + 28] ^= sp[28] ^ sp[26] ^ sp[18] ^ sp[10] ^ sp[4]
+		dst[dstOff + 29] ^= sp[29] ^ sp[27] ^ sp[19] ^ sp[11] ^ sp[5]
+		dst[dstOff + 30] ^= sp[30] ^ sp[28] ^ sp[20] ^ sp[12] ^ sp[6]
+		dst[dstOff + 31] ^= sp[31] ^ sp[29] ^ sp[21] ^ sp[13] ^ sp[7]
+	}
+}
+
+/// Constant-time 64-block full-cipher bitsliced SM4 kernel (1,024 bytes per call).
+/// Transposes ONCE on entry and ONCE on exit — zero transposes and zero secret-indexed loads inside all 32 rounds.
+// SAFETY: Caller guarantees `rk` points to 32 round keys and `blocks` points to 64 `Sm4Words`.
+@NoGC
+unsafe fun Sm4Crypt64BlocksPtr(rk: *U32, blocks: *Sm4Words) {
+	// SAFETY: POD stack arrays `planes` (128 `U64`) and `scratch` (32 `U64`) fully written before read.
+	let planes: Array[U64, 128] = unsafe mem.Uninit[Array[U64, 128]]()
+	let scratch: Array[U64, 32] = unsafe mem.Uninit[Array[U64, 32]]()
+	// SAFETY: `planes` (128 `U64`) and `scratch` (32 `U64`) are stack arrays; caller guarantees `rk` has 32 entries and `blocks` has 64 entries.
+	unsafe {
+		let pp = planes.AsPtr()
+		let sp = scratch.AsPtr()
+		var i: I64 = 0
+		for i < 32 {
+			let lo = blocks[i]
+			let hi = blocks[i + 32]
+			pp[i] = (lo.w0 as U64) | ((hi.w0 as U64) << 32u64)
+			pp[32 + i] = (lo.w1 as U64) | ((hi.w1 as U64) << 32u64)
+			pp[64 + i] = (lo.w2 as U64) | ((hi.w2 as U64) << 32u64)
+			pp[96 + i] = (lo.w3 as U64) | ((hi.w3 as U64) << 32u64)
+			i += 1
+		}
+		Sm4Transpose32x64Ptr(pp)
+		Sm4Transpose32x64Ptr(pp + 32)
+		Sm4Transpose32x64Ptr(pp + 64)
+		Sm4Transpose32x64Ptr(pp + 96)
+
+		var r: I64 = 0
+		for r < 32 {
+			Sm4BitsliceRound64(pp, 0, 32, 64, 96, rk[r], sp)
+			Sm4BitsliceRound64(pp, 32, 64, 96, 0, rk[r + 1], sp)
+			Sm4BitsliceRound64(pp, 64, 96, 0, 32, rk[r + 2], sp)
+			Sm4BitsliceRound64(pp, 96, 0, 32, 64, rk[r + 3], sp)
+			r += 4
+		}
+
+		Sm4Transpose32x64Ptr(pp)
+		Sm4Transpose32x64Ptr(pp + 32)
+		Sm4Transpose32x64Ptr(pp + 64)
+		Sm4Transpose32x64Ptr(pp + 96)
+
+		i = 0
+		for i < 32 {
+			let w3 = pp[i]
+			let w2 = pp[32 + i]
+			let w1 = pp[64 + i]
+			let w0 = pp[96 + i]
+			blocks[i] = Sm4Words{
+				w0: w0 as U32
+				w1: w1 as U32
+				w2: w2 as U32
+				w3: w3 as U32
+			}
+			blocks[i + 32] = Sm4Words{
+				w0: (w0 >> 32u64) as U32
+				w1: (w1 >> 32u64) as U32
+				w2: (w2 >> 32u64) as U32
+				w3: (w3 >> 32u64) as U32
+			}
+			i += 1
+		}
+	}
+}
